@@ -31,6 +31,9 @@ let queue = [];
 let position = 0;
 let currentStartTime = 0;
 
+let previousSongId = "";
+let previousSongEndTime = null;
+
 let timer = null;
 let heartbeat = null;
 let lockRetryTimer = null;
@@ -84,6 +87,7 @@ function makeQueue(items, previousId = null) {
     const round = shuffleSongs(items, lastId);
 
     result.push(...round);
+
     lastId = round[round.length - 1].id;
   }
 
@@ -154,6 +158,7 @@ async function loadLibrary() {
         "Skipping invalid duration:",
         data.title || item.id
       );
+
       return;
     }
 
@@ -193,6 +198,15 @@ function displayQueue() {
   console.log(
     `Ends: ${new Date(endTime).toLocaleTimeString()}`
   );
+
+  if (previousSongId && previousSongEndTime) {
+    console.log("\nPREVIOUS SONG:");
+    console.log(previousSongId);
+
+    console.log(
+      `Ended: ${previousSongEndTime.toLocaleTimeString()}`
+    );
+  }
 
   console.log("\nSONGS UP NEXT:");
 
@@ -324,6 +338,9 @@ async function savePlayback() {
       currentStartTime: new Date(currentStartTime),
       currentEndTime: new Date(endTime),
 
+      previousSongId,
+      previousSongEndTime,
+
       nextSongIds,
       updatedAt: new Date(),
 
@@ -383,8 +400,22 @@ async function recoverSchedule() {
     .filter(Boolean);
 
   queue = [current, ...upcoming];
+
   position = 0;
   currentStartTime = startMs;
+
+  previousSongId =
+    typeof data.previousSongId === "string"
+      ? data.previousSongId
+      : "";
+
+  const savedPreviousEnd =
+    data.previousSongEndTime?.toMillis?.();
+
+  previousSongEndTime =
+    Number.isFinite(savedPreviousEnd)
+      ? new Date(savedPreviousEnd)
+      : null;
 
   ensureUpcoming();
 
@@ -396,10 +427,21 @@ async function recoverSchedule() {
       currentStartTime +
         queue[position].duration * 1000
   ) {
-    currentStartTime +=
-      queue[position].duration * 1000;
+    const finishedSong = queue[position];
+
+    const finishedEndTime =
+      currentStartTime +
+      finishedSong.duration * 1000;
+
+    previousSongId = finishedSong.id;
+
+    previousSongEndTime =
+      new Date(finishedEndTime);
+
+    currentStartTime = finishedEndTime;
 
     position++;
+
     ensureUpcoming();
 
     recoveredCount++;
@@ -459,10 +501,21 @@ async function checkSchedule() {
         currentStartTime +
           queue[position].duration * 1000
     ) {
-      currentStartTime +=
-        queue[position].duration * 1000;
+      const finishedSong = queue[position];
+
+      const finishedEndTime =
+        currentStartTime +
+        finishedSong.duration * 1000;
+
+      previousSongId = finishedSong.id;
+
+      previousSongEndTime =
+        new Date(finishedEndTime);
+
+      currentStartTime = finishedEndTime;
 
       position++;
+
       ensureUpcoming();
 
       changed = true;
@@ -474,6 +527,7 @@ async function checkSchedule() {
 
     if (changed) {
       displayQueue();
+
       await savePlayback();
     }
 
@@ -594,10 +648,16 @@ async function startRotation() {
 
     if (!recovered) {
       queue = makeQueue(songs);
+
       position = 0;
       currentStartTime = Date.now();
 
-      console.log("\nStarting a new rotation schedule.");
+      previousSongId = "";
+      previousSongEndTime = null;
+
+      console.log(
+        "\nStarting a new rotation schedule."
+      );
     }
 
     ensureUpcoming();
@@ -647,6 +707,7 @@ async function main() {
     console.log(
       "No approved songs with valid durations."
     );
+
     return;
   }
 

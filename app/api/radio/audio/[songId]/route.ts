@@ -17,6 +17,7 @@ function denied(status: number, message: string) {
       status,
       headers: {
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     }
   );
@@ -31,24 +32,34 @@ export async function GET(
   try {
     const { songId } = await context.params;
 
+    // Validate the requested song ID.
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(songId)) {
       return denied(400, "Invalid song ID.");
     }
 
+    // Load Monroe's shared playback schedule.
     const playbackSnapshot = await adminDb
       .collection("stationPlayback")
       .doc(STATION_ID)
       .get();
 
     if (!playbackSnapshot.exists) {
-      return denied(404, "Station schedule unavailable.");
+      return denied(
+        404,
+        "Station schedule unavailable."
+      );
     }
 
     const playback = playbackSnapshot.data();
 
     if (!playback) {
-      return denied(404, "Station schedule unavailable.");
+      return denied(
+        404,
+        "Station schedule unavailable."
+      );
     }
+
+    const now = Date.now();
 
     const startMs =
       playback.currentStartTime?.toMillis?.();
@@ -56,29 +67,53 @@ export async function GET(
     const endMs =
       playback.currentEndTime?.toMillis?.();
 
-    const now = Date.now();
+    const previousEndMs =
+      playback.previousSongEndTime?.toMillis?.();
 
     if (
       !Number.isFinite(startMs) ||
-      !Number.isFinite(endMs)
+      !Number.isFinite(endMs) ||
+      endMs <= startMs
     ) {
-      return denied(403, "Invalid playback schedule.");
+      return denied(
+        403,
+        "Invalid playback schedule."
+      );
     }
 
+    // Authorize the currently scheduled song.
     const isCurrentSong =
       playback.currentSongId === songId &&
       now >= startMs &&
       now < endMs;
 
-    const isTransitionGrace =
+    // Allow the previous song briefly after its end.
+    const isPreviousSong =
+      typeof playback.previousSongId === "string" &&
+      playback.previousSongId === songId &&
+      Number.isFinite(previousEndMs) &&
+      now >= previousEndMs &&
+      now < previousEndMs + TRANSITION_GRACE_MS;
+
+    // Allow a short grace period if the scheduler
+    // has not yet advanced the current song.
+    const isCurrentTransitionGrace =
       playback.currentSongId === songId &&
       now >= endMs &&
       now < endMs + TRANSITION_GRACE_MS;
 
-    if (!isCurrentSong && !isTransitionGrace) {
-      return denied(403, "Song is not currently authorized.");
+    if (
+      !isCurrentSong &&
+      !isPreviousSong &&
+      !isCurrentTransitionGrace
+    ) {
+      return denied(
+        403,
+        "Song is not currently authorized."
+      );
     }
 
+    // Confirm Monroe is an active station.
     const stationSnapshot = await adminDb
       .collection("stations")
       .doc(STATION_ID)
@@ -88,9 +123,13 @@ export async function GET(
       !stationSnapshot.exists ||
       stationSnapshot.data()?.active !== true
     ) {
-      return denied(403, "Station unavailable.");
+      return denied(
+        403,
+        "Station unavailable."
+      );
     }
 
+    // Confirm the song is approved for Monroe.
     const songSnapshot = await adminDb
       .collection("songs")
       .doc(songId)
@@ -109,9 +148,13 @@ export async function GET(
       !Array.isArray(song.stationIds) ||
       !song.stationIds.includes(STATION_ID)
     ) {
-      return denied(403, "Song is not approved for Monroe.");
+      return denied(
+        403,
+        "Song is not approved for Monroe."
+      );
     }
 
+    // Only use the trusted Firestore storage path.
     const storagePath = song.storagePath;
 
     if (
@@ -120,25 +163,63 @@ export async function GET(
         `^music-library/${songId}/[a-zA-Z0-9_-]+\\.mp3$`
       ).test(storagePath)
     ) {
-      return denied(403, "Invalid audio storage path.");
+      return denied(
+        403,
+        "Invalid audio storage path."
+      );
     }
 
     const audioFile = adminStorage
       .bucket()
       .file(storagePath);
 
-    const [metadata] = await audioFile.getMetadata();
+    // Check whether the MP3 exists.
+    let metadata;
+
+    try {
+      [metadata] = await audioFile.getMetadata();
+    } catch (error) {
+      console.error(
+        "Audio metadata retrieval failed:",
+        error
+      );
+
+      const code = (error as { code?: number }).code;
+
+      if (code === 404) {
+        return denied(
+          404,
+          "Audio file unavailable."
+        );
+      }
+
+      return denied(
+        503,
+        "Audio storage temporarily unavailable."
+      );
+    }
 
     const fileSize = Number(metadata.size);
 
-    if (!Number.isSafeInteger(fileSize) || fileSize <= 0) {
-      return denied(500, "Invalid audio file.");
+    if (
+      !Number.isSafeInteger(fileSize) ||
+      fileSize <= 0
+    ) {
+      return denied(
+        500,
+        "Invalid audio file size."
+      );
     }
 
+    // Read the requested byte range.
     const rangeHeader = request.headers.get("range");
 
     let start = 0;
-    let end = Math.min(fileSize - 1, MAX_RANGE_BYTES - 1);
+
+    let end = Math.min(
+      fileSize - 1,
+      MAX_RANGE_BYTES - 1
+    );
 
     if (rangeHeader) {
       const match = /^bytes=(\d+)-(\d*)$/.exec(
@@ -146,13 +227,30 @@ export async function GET(
       );
 
       if (!match) {
-        return denied(416, "Unsupported range.");
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${fileSize}`,
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+          },
+        });
       }
 
       start = Number(match[1]);
 
-      if (!Number.isSafeInteger(start) || start >= fileSize) {
-        return denied(416, "Range unavailable.");
+      if (
+        !Number.isSafeInteger(start) ||
+        start >= fileSize
+      ) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${fileSize}`,
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+          },
+        });
       }
 
       const requestedEnd = match[2]
@@ -163,7 +261,14 @@ export async function GET(
         !Number.isSafeInteger(requestedEnd) ||
         requestedEnd < start
       ) {
-        return denied(416, "Invalid range.");
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${fileSize}`,
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+          },
+        });
       }
 
       end = Math.min(
@@ -175,6 +280,7 @@ export async function GET(
 
     const length = end - start + 1;
 
+    // Stream only the authorized audio range.
     const nodeStream = audioFile.createReadStream({
       start,
       end,
@@ -196,8 +302,14 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error("Audio delivery failed:", error);
+    console.error(
+      "Secure audio delivery failed:",
+      error
+    );
 
-    return denied(500, "Unable to deliver audio.");
+    return denied(
+      500,
+      "Unable to deliver audio."
+    );
   }
 }
