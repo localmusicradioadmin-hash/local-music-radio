@@ -991,10 +991,7 @@ export default function SyncedRadioPlayer() {
 
       </header>
 
-      {/* TEST MODE */}
-      <div className="mb-5 rounded-lg bg-yellow-950 p-3 text-center text-sm text-yellow-300">
-        TEST MODE: Scheduler must be running.
-      </div>
+      
 
       {/* NOW PLAYING */}
       <div className="rounded-xl bg-gray-900 p-6 text-center">
