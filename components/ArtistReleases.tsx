@@ -4,8 +4,6 @@ import { useEffect, useState } from "react";
 
 import {
   collection,
-  doc,
-  getDoc,
   getDocs,
   query,
   where,
@@ -32,11 +30,10 @@ export default function ArtistReleases({
   artistId,
 }: ArtistReleasesProps) {
   const [releases, setReleases] = useState<Release[]>([]);
-  const [featuredId, setFeaturedId] = useState<string | null>(
-    null
-  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  // LOAD ALL PUBLISHED ARTIST RELEASES
 
   useEffect(() => {
     let active = true;
@@ -44,20 +41,16 @@ export default function ArtistReleases({
     async function loadReleases() {
       setLoading(true);
       setError("");
+      setReleases([]);
 
       try {
-        // Find published releases for this artist.
         const releasesQuery = query(
           collection(db, "releases"),
           where("artistId", "==", artistId),
           where("published", "==", true)
         );
 
-        const [releaseSnapshot, artistSnapshot] =
-          await Promise.all([
-            getDocs(releasesQuery),
-            getDoc(doc(db, "artists", artistId)),
-          ]);
+        const releaseSnapshot = await getDocs(releasesQuery);
 
         const releaseList: Release[] =
           releaseSnapshot.docs.map((item) => {
@@ -75,22 +68,14 @@ export default function ArtistReleases({
             };
           });
 
+        // NEWEST RELEASES FIRST
+
         releaseList.sort((a, b) =>
           b.releaseDate.localeCompare(a.releaseDate)
         );
 
-        const artistData = artistSnapshot.exists()
-          ? artistSnapshot.data()
-          : null;
-
         if (active) {
           setReleases(releaseList);
-
-          setFeaturedId(
-            typeof artistData?.featuredReleaseId === "string"
-              ? artistData.featuredReleaseId
-              : null
-          );
         }
       } catch (err) {
         console.error("Unable to load releases:", err);
@@ -105,16 +90,12 @@ export default function ArtistReleases({
       }
     }
 
-    loadReleases();
+    void loadReleases();
 
     return () => {
       active = false;
     };
   }, [artistId]);
-
-  const featuredRelease =
-    releases.find((release) => release.id === featuredId) ||
-    null;
 
   if (loading) {
     return (
@@ -133,65 +114,14 @@ export default function ArtistReleases({
   }
 
   return (
-    <div className="mt-12 space-y-12">
+    <div className="mt-12">
 
-      {/* FEATURED RELEASE */}
-
-      {featuredRelease && (
-        <section className="rounded-2xl border border-yellow-600 bg-gray-900 p-6 md:p-8">
-
-          <h2 className="mb-6 text-3xl font-bold text-yellow-400">
-            ⭐ FEATURED RELEASE
-          </h2>
-
-          <div className="grid items-center gap-8 md:grid-cols-2">
-
-            <div className="flex min-h-64 items-center justify-center rounded-xl bg-gray-800 p-4">
-
-              {featuredRelease.artwork ? (
-                <img
-                  src={featuredRelease.artwork}
-                  alt={`${featuredRelease.title} cover artwork`}
-                  className="max-h-96 max-w-full rounded-lg object-contain"
-                />
-              ) : (
-                <span className="text-7xl">💿</span>
-              )}
-
-            </div>
-
-            <div>
-
-              <p className="font-semibold text-yellow-400">
-                {featuredRelease.type}
-              </p>
-
-              <h3 className="mt-3 text-4xl font-bold">
-                {featuredRelease.title}
-              </h3>
-
-              <p className="mt-3 text-gray-400">
-                Released: {featuredRelease.releaseDate}
-              </p>
-
-              <p className="mt-6 whitespace-pre-line leading-7 text-gray-300">
-                {featuredRelease.description ||
-                  "Discover this featured project on LOCAL MUSIC RADIO."}
-              </p>
-
-            </div>
-
-          </div>
-
-        </section>
-      )}
-
-      {/* ALL RELEASES */}
+      {/* ARTIST RELEASES */}
 
       <section>
 
         <h2 className="mb-6 text-3xl font-bold text-red-500">
-          💿 ALL RELEASES
+          💿 ARTIST RELEASES
         </h2>
 
         {releases.length === 0 ? (
@@ -211,6 +141,8 @@ export default function ArtistReleases({
                 className="overflow-hidden rounded-xl bg-gray-900"
               >
 
+                {/* RELEASE ARTWORK */}
+
                 <div className="flex h-64 items-center justify-center bg-gray-800 p-4">
 
                   {release.artwork ? (
@@ -225,29 +157,31 @@ export default function ArtistReleases({
 
                 </div>
 
+                {/* RELEASE INFORMATION */}
+
                 <div className="p-5">
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* RELEASE TYPE */}
 
-                    <p className="text-sm text-red-400">
-                      {release.type}
-                    </p>
+                  <p className="text-sm font-semibold text-red-400">
+                    {release.type}
+                  </p>
 
-                    {release.id === featuredId && (
-                      <span className="rounded-full bg-yellow-500 px-2 py-1 text-xs font-bold text-black">
-                        FEATURED
-                      </span>
-                    )}
-
-                  </div>
+                  {/* RELEASE TITLE */}
 
                   <h3 className="mt-3 text-xl font-bold">
                     {release.title}
                   </h3>
 
-                  <p className="mt-2 text-sm text-gray-400">
-                    {release.releaseDate}
-                  </p>
+                  {/* RELEASE DATE */}
+
+                  {release.releaseDate && (
+                    <p className="mt-2 text-sm text-gray-400">
+                      Released: {release.releaseDate}
+                    </p>
+                  )}
+
+                  {/* RELEASE DESCRIPTION */}
 
                   {release.description && (
                     <p className="mt-4 whitespace-pre-line text-sm leading-6 text-gray-300">

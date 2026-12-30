@@ -6,7 +6,17 @@ import {
   useState,
 } from "react";
 
-import { auth } from "../lib/firebase";
+import {
+  onAuthStateChanged,
+  type User,
+} from "firebase/auth";
+
+import {
+  deleteDoc,
+  doc,
+} from "firebase/firestore";
+
+import { auth, db } from "../lib/firebase";
 
 export type PersonalSong = {
   id: string;
@@ -22,28 +32,57 @@ type Props = {
 const CHUNK_SIZE = 2 * 1024 * 1024;
 const MAX_AUDIO_SIZE = 100 * 1024 * 1024;
 
+function formatTime(seconds: number) {
+  if (!Number.isFinite(seconds)) return "0:00";
+
+  const safe = Math.max(0, Math.floor(seconds));
+
+  return `${Math.floor(safe / 60)}:${String(
+    safe % 60
+  ).padStart(2, "0")}`;
+}
+
 export default function PersonalMusicPlayer({
   songs,
 }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
   const requestIdRef = useRef(0);
   const songsRef = useRef(songs);
+  const currentSongIdRef = useRef("");
 
-  const [currentIndex, setCurrentIndex] = useState(-1);
+  const [user, setUser] = useState<User | null>(null);
+
+  const [currentSongId, setCurrentSongId] = useState("");
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
+
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState(false);
+
   const [message, setMessage] = useState("");
+  const [removingId, setRemovingId] = useState("");
 
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
+  // KEEP SONG LIST CURRENT
+
   useEffect(() => {
     songsRef.current = songs;
   }, [songs]);
+
+  // WATCH AUTHENTICATION
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+  }, []);
+
+  // STOP AUDIO AND CANCEL PENDING DOWNLOADS
 
   function clearAudio() {
     requestIdRef.current += 1;
@@ -64,11 +103,16 @@ export default function PersonalMusicPlayer({
       audioUrlRef.current = null;
     }
 
+    currentSongIdRef.current = "";
+
+    setCurrentSongId("");
     setPlaying(false);
     setLoading(false);
     setCurrentTime(0);
     setDuration(0);
   }
+
+  // PAUSE PERSONAL MUSIC WHEN RADIO STARTS
 
   useEffect(() => {
     function pauseForRadio() {
@@ -91,7 +135,7 @@ export default function PersonalMusicPlayer({
       abortRef.current?.abort();
 
       const audio = audioRef.current;
-      if (audio) audio.pause();
+      audio?.pause();
 
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current);
@@ -100,19 +144,47 @@ export default function PersonalMusicPlayer({
     };
   }, []);
 
+  // STOP IF CURRENT SONG IS REMOVED FROM THE LIBRARY
+
+  useEffect(() => {
+    if (
+      currentSongIdRef.current &&
+      !songs.some(
+        (song) => song.id === currentSongIdRef.current
+      )
+    ) {
+      clearAudio();
+      setMessage(
+        "The current song was removed from your library."
+      );
+    }
+  }, [songs]);
+
+  // STOP IF LISTENER SIGNS OUT
+
+  useEffect(() => {
+    if (!user && currentSongIdRef.current) {
+      clearAudio();
+      setMessage("Sign in to play your saved music.");
+    }
+  }, [user]);
+
+  // DOWNLOAD AUTHORIZED AUDIO
+
   async function fetchAuthorizedAudio(
     songId: string,
     signal: AbortSignal
   ): Promise<Blob> {
-    const user = auth.currentUser;
+    const currentUser = auth.currentUser;
 
-    if (!user) {
+    if (!currentUser) {
       throw new Error("Please sign in to play music.");
     }
 
-    const token = await user.getIdToken();
+    const token = await currentUser.getIdToken();
 
     const chunks: BlobPart[] = [];
+
     let totalSize: number | null = null;
     let offset = 0;
 
@@ -199,10 +271,12 @@ export default function PersonalMusicPlayer({
     });
   }
 
-  async function playSong(index: number) {
-    if (index < 0 || index >= songs.length) return;
+  // PLAY A SELECTED SONG
 
-    const song = songs[index];
+  async function playSong(index: number) {
+    const song = songsRef.current[index];
+
+    if (!song) return;
 
     clearAudio();
 
@@ -211,7 +285,9 @@ export default function PersonalMusicPlayer({
 
     abortRef.current = controller;
 
-    setCurrentIndex(index);
+    currentSongIdRef.current = song.id;
+    setCurrentSongId(song.id);
+
     setLoading(true);
     setMessage("Loading your music...");
 
@@ -224,13 +300,15 @@ export default function PersonalMusicPlayer({
       if (requestId !== requestIdRef.current) return;
 
       const audio = audioRef.current;
+
       if (!audio) return;
 
       const url = URL.createObjectURL(blob);
+
       audioUrlRef.current = url;
       audio.src = url;
 
-      // Notify Monroe Live to pause for this listener.
+      // Pause Monroe Live for this listener.
       window.dispatchEvent(
         new Event("lmr:play-personal")
       );
@@ -244,15 +322,18 @@ export default function PersonalMusicPlayer({
     } catch (error) {
       if (requestId !== requestIdRef.current) return;
 
-      console.error("Personal playback failed:", error);
+      console.error(
+        "Personal playback failed:",
+        error
+      );
+
+      setPlaying(false);
 
       setMessage(
         error instanceof Error
           ? error.message
           : "Unable to play this song."
       );
-
-      setPlaying(false);
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false);
@@ -260,12 +341,14 @@ export default function PersonalMusicPlayer({
     }
   }
 
+  // PLAY OR PAUSE
+
   async function togglePlayback() {
     const audio = audioRef.current;
 
     if (!audio || loading) return;
 
-    if (currentIndex < 0) {
+    if (!currentSongIdRef.current) {
       await playSong(0);
       return;
     }
@@ -277,10 +360,13 @@ export default function PersonalMusicPlayer({
         );
 
         await audio.play();
+
         setPlaying(true);
         setMessage("");
       } catch {
-        setMessage("Unable to resume playback.");
+        setMessage(
+          "Unable to resume playback."
+        );
       }
     } else {
       audio.pause();
@@ -288,14 +374,27 @@ export default function PersonalMusicPlayer({
     }
   }
 
-  function nextSong() {
-    if (songs.length === 0) return;
+  // NEXT SONG
 
-    if (shuffle && songs.length > 1) {
+  function nextSong() {
+    const currentSongs = songsRef.current;
+
+    if (currentSongs.length === 0) {
+      clearAudio();
+      return;
+    }
+
+    const currentIndex = currentSongs.findIndex(
+      (song) => song.id === currentSongIdRef.current
+    );
+
+    if (shuffle && currentSongs.length > 1) {
       let next = currentIndex;
 
       while (next === currentIndex) {
-        next = Math.floor(Math.random() * songs.length);
+        next = Math.floor(
+          Math.random() * currentSongs.length
+        );
       }
 
       void playSong(next);
@@ -304,12 +403,12 @@ export default function PersonalMusicPlayer({
 
     const next = currentIndex + 1;
 
-    if (next >= songs.length) {
+    if (next >= currentSongs.length) {
       if (repeat) {
         void playSong(0);
       } else {
         clearAudio();
-        setCurrentIndex(-1);
+        setMessage("End of your music library.");
       }
 
       return;
@@ -318,8 +417,12 @@ export default function PersonalMusicPlayer({
     void playSong(next);
   }
 
+  // PREVIOUS SONG
+
   function previousSong() {
-    if (songs.length === 0) return;
+    const currentSongs = songsRef.current;
+
+    if (currentSongs.length === 0) return;
 
     const audio = audioRef.current;
 
@@ -328,11 +431,13 @@ export default function PersonalMusicPlayer({
       return;
     }
 
-    const previous = currentIndex - 1;
+    const currentIndex = currentSongs.findIndex(
+      (song) => song.id === currentSongIdRef.current
+    );
 
-    if (previous < 0) {
+    if (currentIndex <= 0) {
       if (repeat) {
-        void playSong(songs.length - 1);
+        void playSong(currentSongs.length - 1);
       } else if (audio) {
         audio.currentTime = 0;
       }
@@ -340,34 +445,69 @@ export default function PersonalMusicPlayer({
       return;
     }
 
-    void playSong(previous);
+    void playSong(currentIndex - 1);
   }
 
-  const currentSong =
-    currentIndex >= 0
-      ? songs[currentIndex]
-      : null;
+  // REMOVE SONG FROM PERSONAL LIBRARY
 
-  function formatTime(seconds: number) {
-    if (!Number.isFinite(seconds)) return "0:00";
+  async function removeFromLibrary(songId: string) {
+    const currentUser = auth.currentUser;
 
-    const safe = Math.max(0, Math.floor(seconds));
+    if (!currentUser || removingId) return;
 
-    return `${Math.floor(safe / 60)}:${String(
-      safe % 60
-    ).padStart(2, "0")}`;
+    setRemovingId(songId);
+    setMessage("");
+
+    try {
+      await deleteDoc(
+        doc(
+          db,
+          "listenerFavorites",
+          currentUser.uid,
+          "songs",
+          songId
+        )
+      );
+
+      if (currentSongIdRef.current === songId) {
+        clearAudio();
+      }
+
+      setMessage(
+        "Song removed from your music library."
+      );
+    } catch (error) {
+      console.error(
+        "Unable to remove favorite:",
+        error
+      );
+
+      setMessage(
+        "Unable to remove this song. Please try again."
+      );
+    } finally {
+      setRemovingId("");
+    }
   }
+
+  const currentSong = songs.find(
+    (song) => song.id === currentSongId
+  );
 
   return (
     <section className="rounded-2xl border border-gray-800 bg-gray-950 p-6 text-white">
 
+      {/* PLAYER HEADER */}
+
       <h2 className="text-2xl font-bold text-red-500">
-        🎧 PERSONAL MUSIC PLAYER
+        🎧 MY MUSIC
       </h2>
 
       <p className="mt-2 text-sm text-gray-400">
-        Your music, your choice.
+        Your favorite songs, ready whenever you are.
       </p>
+
+      {/* CURRENT SONG */}
 
       <div className="mt-6 rounded-xl bg-gray-900 p-6 text-center">
 
@@ -380,7 +520,9 @@ export default function PersonalMusicPlayer({
               className="h-full w-full object-contain"
             />
           ) : (
-            <span className="text-6xl">🎵</span>
+            <span className="text-6xl">
+              🎵
+            </span>
           )}
 
         </div>
@@ -390,17 +532,23 @@ export default function PersonalMusicPlayer({
         </h3>
 
         <p className="mt-2 text-gray-400">
-          {currentSong?.artistName || "Liked Songs"}
+          {currentSong?.artistName || "Your Music Library"}
         </p>
+
+        {/* AUDIO ELEMENT */}
 
         <audio
           ref={audioRef}
           preload="metadata"
           onTimeUpdate={(event) =>
-            setCurrentTime(event.currentTarget.currentTime)
+            setCurrentTime(
+              event.currentTarget.currentTime
+            )
           }
           onLoadedMetadata={(event) =>
-            setDuration(event.currentTarget.duration)
+            setDuration(
+              event.currentTarget.duration
+            )
           }
           onEnded={() => {
             setPlaying(false);
@@ -410,17 +558,30 @@ export default function PersonalMusicPlayer({
           onPlay={() => setPlaying(true)}
         />
 
+        {/* PROGRESS BAR */}
+
         <input
           type="range"
           min={0}
-          max={Number.isFinite(duration) && duration > 0 ? duration : 1}
-          value={Math.min(currentTime, Number.isFinite(duration) && duration > 0 ? duration : 1)}
+          max={
+            Number.isFinite(duration) && duration > 0
+              ? duration
+              : 1
+          }
+          value={Math.min(
+            currentTime,
+            Number.isFinite(duration) && duration > 0
+              ? duration
+              : 1
+          )}
           disabled={!currentSong || loading}
           onChange={(event) => {
             const audio = audioRef.current;
 
             if (audio) {
-              audio.currentTime = Number(event.target.value);
+              audio.currentTime = Number(
+                event.target.value
+              );
             }
           }}
           aria-label="Seek through song"
@@ -432,12 +593,15 @@ export default function PersonalMusicPlayer({
           <span>{formatTime(duration)}</span>
         </div>
 
+        {/* PLAYBACK CONTROLS */}
+
         <div className="mt-6 flex flex-wrap justify-center gap-3">
 
           <button
             type="button"
             onClick={previousSong}
             disabled={loading || songs.length === 0}
+            aria-label="Previous song"
             className="rounded-lg bg-gray-700 px-4 py-3 disabled:opacity-50"
           >
             ⏮
@@ -460,6 +624,7 @@ export default function PersonalMusicPlayer({
             type="button"
             onClick={nextSong}
             disabled={loading || songs.length === 0}
+            aria-label="Next song"
             className="rounded-lg bg-gray-700 px-4 py-3 disabled:opacity-50"
           >
             ⏭
@@ -469,6 +634,7 @@ export default function PersonalMusicPlayer({
             type="button"
             onClick={() => setShuffle(!shuffle)}
             aria-pressed={shuffle}
+            aria-label="Shuffle"
             className={
               shuffle
                 ? "rounded-lg bg-red-600 px-4 py-3"
@@ -482,6 +648,7 @@ export default function PersonalMusicPlayer({
             type="button"
             onClick={() => setRepeat(!repeat)}
             aria-pressed={repeat}
+            aria-label="Repeat library"
             className={
               repeat
                 ? "rounded-lg bg-red-600 px-4 py-3"
@@ -496,7 +663,7 @@ export default function PersonalMusicPlayer({
         {message && (
           <p
             role="status"
-            className="mt-5 text-sm text-gray-400"
+            className="mt-5 text-sm text-gray-300"
           >
             {message}
           </p>
@@ -504,33 +671,59 @@ export default function PersonalMusicPlayer({
 
       </div>
 
-      <div className="mt-6 space-y-2">
+      {/* SAVED SONG LIST */}
+
+      <div className="mt-6 space-y-3">
 
         {songs.map((song, index) => (
-          <button
+          <div
             key={song.id}
-            type="button"
-            onClick={() => void playSong(index)}
-            disabled={loading}
             className={
-              currentIndex === index
-                ? "w-full rounded-lg border border-red-600 bg-red-950 p-4 text-left disabled:opacity-50"
-                : "w-full rounded-lg bg-gray-900 p-4 text-left hover:bg-gray-800 disabled:opacity-50"
+              currentSongId === song.id
+                ? "flex flex-wrap items-center gap-3 rounded-lg border border-red-600 bg-red-950 p-4"
+                : "flex flex-wrap items-center gap-3 rounded-lg bg-gray-900 p-4"
             }
           >
-            <span className="font-bold">
-              {index + 1}. {song.title}
-            </span>
 
-            <span className="mt-1 block text-sm text-gray-400">
-              {song.artistName}
-            </span>
-          </button>
+            {/* PLAY SONG */}
+
+            <button
+              type="button"
+              onClick={() => void playSong(index)}
+              disabled={loading}
+              className="min-w-0 flex-1 text-left disabled:opacity-50"
+            >
+              <span className="block font-bold">
+                {index + 1}. {song.title}
+              </span>
+
+              <span className="mt-1 block text-sm text-gray-400">
+                {song.artistName}
+              </span>
+            </button>
+
+            {/* REMOVE SONG */}
+
+            <button
+              type="button"
+              onClick={() =>
+                void removeFromLibrary(song.id)
+              }
+              disabled={removingId === song.id}
+              aria-label={`Remove ${song.title} from library`}
+              className="rounded-lg border border-red-700 px-4 py-2 text-sm font-bold text-red-400 hover:bg-red-950 disabled:opacity-50"
+            >
+              {removingId === song.id
+                ? "REMOVING..."
+                : "❤️ REMOVE"}
+            </button>
+
+          </div>
         ))}
 
         {songs.length === 0 && (
-          <p className="text-center text-gray-400">
-            No songs available.
+          <p className="rounded-lg bg-gray-900 p-6 text-center text-gray-400">
+            No playable songs in your library yet.
           </p>
         )}
 

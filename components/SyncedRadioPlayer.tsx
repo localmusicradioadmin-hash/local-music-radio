@@ -888,8 +888,6 @@ export default function SyncedRadioPlayer() {
 
     setBusy(true);
 
-    // Pause personal music before
-    // attempting to start Monroe Live.
     window.dispatchEvent(
       new Event("lmr:play-radio")
     );
@@ -984,32 +982,21 @@ export default function SyncedRadioPlayer() {
   return (
     <section className="mx-auto w-full max-w-2xl rounded-2xl bg-gray-950 p-6 text-white">
 
-      {/* HEADER */}
-
+      {/* MONROE LIVE RADIO HEADER */}
       <header className="mb-6 text-center">
 
-        <p className="font-bold text-red-500">
-          LOCAL MUSIC RADIO
-        </p>
-
-        <h2 className="mt-2 text-3xl font-bold">
+        <h2 className="text-3xl font-bold text-white">
           MONROE LIVE RADIO
         </h2>
-
-        <p className="mt-2 text-sm text-gray-400">
-          Synchronized Audio Preview
-        </p>
 
       </header>
 
       {/* TEST MODE */}
-
       <div className="mb-5 rounded-lg bg-yellow-950 p-3 text-center text-sm text-yellow-300">
         TEST MODE: Scheduler must be running.
       </div>
 
       {/* NOW PLAYING */}
-
       <div className="rounded-xl bg-gray-900 p-6 text-center">
 
         <p className="mb-4 font-bold text-red-500">
@@ -1017,7 +1004,6 @@ export default function SyncedRadioPlayer() {
         </p>
 
         {/* ALBUM ARTWORK */}
-
         <div className="mb-6 flex min-h-64 items-center justify-center rounded-xl bg-gray-800 p-4">
 
           {currentArtwork ? (
@@ -1042,19 +1028,16 @@ export default function SyncedRadioPlayer() {
           <>
 
             {/* SONG TITLE */}
-
             <h3 className="text-2xl font-bold">
               {currentSong.title}
             </h3>
 
             {/* ARTIST NAME */}
-
             <p className="mt-2 text-gray-400">
               {getArtistName(currentSong)}
             </p>
 
             {/* FAVORITE BUTTON */}
-
             <div className="mt-5">
 
               {authLoading ? (
@@ -1107,7 +1090,6 @@ export default function SyncedRadioPlayer() {
             </div>
 
             {/* SONG PROGRESS */}
-
             <div className="mt-6 h-3 overflow-hidden rounded-full bg-gray-700">
 
               <div
@@ -1145,7 +1127,6 @@ export default function SyncedRadioPlayer() {
       </div>
 
       {/* AUDIO ELEMENT */}
-
       <audio
         ref={audioRef}
         preload="metadata"
@@ -1160,7 +1141,6 @@ export default function SyncedRadioPlayer() {
       />
 
       {/* PLAYBACK CONTROLS */}
-
       <div className="mt-6 flex justify-center gap-3">
 
         <button
@@ -1188,7 +1168,6 @@ export default function SyncedRadioPlayer() {
       </div>
 
       {/* UPCOMING SONGS */}
-
       <div className="mt-8 rounded-xl bg-gray-900 p-6">
 
         <h3 className="mb-5 text-xl font-bold text-red-500">
@@ -1210,7 +1189,6 @@ export default function SyncedRadioPlayer() {
                 >
 
                   {/* ARTWORK */}
-
                   <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-700 p-1">
 
                     {artwork ? (
@@ -1228,7 +1206,6 @@ export default function SyncedRadioPlayer() {
                   </div>
 
                   {/* SONG DETAILS */}
-
                   <div>
 
                     <p className="font-semibold">
@@ -1253,7 +1230,6 @@ export default function SyncedRadioPlayer() {
       </div>
 
       {/* PLAYBACK STATUS */}
-
       {message && (
         <p
           role="status"
