@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import {
   createUserWithEmailAndPassword,
@@ -11,6 +12,8 @@ import {
 import { auth } from "../../lib/firebase";
 
 export default function RegisterPage() {
+  const router = useRouter();
+
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,12 +37,16 @@ export default function RegisterPage() {
     const userEmail = email.trim();
 
     if (name.length < 2 || name.length > 50) {
-      setMessage("Display name must be between 2 and 50 characters.");
+      setMessage(
+        "Display name must be between 2 and 50 characters."
+      );
       return;
     }
 
     if (password.length < 6) {
-      setMessage("Password must contain at least 6 characters.");
+      setMessage(
+        "Password must contain at least 6 characters."
+      );
       return;
     }
 
@@ -51,6 +58,8 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
+      // CREATE FIREBASE ACCOUNT
+
       const result = await createUserWithEmailAndPassword(
         auth,
         userEmail,
@@ -61,6 +70,25 @@ export default function RegisterPage() {
         displayName: name,
       });
 
+      // CREATE SECURE WEBSITE SESSION
+
+      const idToken = await result.user.getIdToken(true);
+
+      const response = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        credentials: "same-origin",
+        body: JSON.stringify({ idToken }),
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          "Account created, but website session failed."
+        );
+      }
+
       setSuccess(true);
       setPassword("");
       setConfirmPassword("");
@@ -68,6 +96,9 @@ export default function RegisterPage() {
       setMessage(
         "Account created successfully! Welcome to LOCAL MUSIC RADIO."
       );
+
+      router.replace("/");
+      router.refresh();
     } catch (error: unknown) {
       console.error("Registration failed:", error);
 
@@ -80,27 +111,39 @@ export default function RegisterPage() {
 
       switch (code) {
         case "auth/email-already-in-use":
-          setMessage("An account already exists with this email.");
+          setMessage(
+            "An account already exists with this email."
+          );
           break;
 
         case "auth/invalid-email":
-          setMessage("Please enter a valid email address.");
+          setMessage(
+            "Please enter a valid email address."
+          );
           break;
 
         case "auth/weak-password":
-          setMessage("Please choose a stronger password.");
+          setMessage(
+            "Please choose a stronger password."
+          );
           break;
 
         case "auth/operation-not-allowed":
-          setMessage("Email registration is not enabled.");
+          setMessage(
+            "Email registration is not enabled."
+          );
           break;
 
         case "auth/network-request-failed":
-          setMessage("Network error. Please try again.");
+          setMessage(
+            "Network error. Please try again."
+          );
           break;
 
         default:
-          setMessage("Unable to create account. Please try again.");
+          setMessage(
+            "Unable to complete registration. Please try signing in."
+          );
       }
     } finally {
       setLoading(false);
@@ -113,6 +156,7 @@ export default function RegisterPage() {
       <div className="w-full max-w-md rounded-2xl border border-gray-800 bg-gray-950 p-8">
 
         <div className="mb-8 text-center">
+
           <Link
             href="/"
             className="text-sm text-red-500 hover:underline"
@@ -127,6 +171,7 @@ export default function RegisterPage() {
           <p className="mt-3 text-gray-400">
             Join your local music community.
           </p>
+
         </div>
 
         {!success ? (
@@ -134,6 +179,7 @@ export default function RegisterPage() {
             onSubmit={handleRegister}
             className="space-y-5"
           >
+
             <div>
               <label
                 htmlFor="displayName"
@@ -230,11 +276,15 @@ export default function RegisterPage() {
               disabled={loading}
               className="w-full rounded-lg bg-red-600 px-6 py-3 font-bold hover:bg-red-700 disabled:opacity-50"
             >
-              {loading ? "CREATING ACCOUNT..." : "CREATE ACCOUNT"}
+              {loading
+                ? "CREATING ACCOUNT..."
+                : "CREATE ACCOUNT"}
             </button>
+
           </form>
         ) : (
           <div className="rounded-xl bg-green-950 p-5 text-center">
+
             <p className="font-bold text-green-400">
               ACCOUNT CREATED!
             </p>
@@ -249,6 +299,7 @@ export default function RegisterPage() {
             >
               GO TO RADIO
             </Link>
+
           </div>
         )}
 
@@ -262,7 +313,13 @@ export default function RegisterPage() {
         )}
 
         <p className="mt-8 text-center text-sm text-gray-500">
-          Already have an account? Sign-in page coming next.
+          Already have an account?{" "}
+          <Link
+            href="/login"
+            className="font-bold text-red-500 hover:underline"
+          >
+            SIGN IN
+          </Link>
         </p>
 
       </div>

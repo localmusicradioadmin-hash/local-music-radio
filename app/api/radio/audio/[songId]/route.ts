@@ -1,6 +1,11 @@
 import { Readable } from "node:stream";
 
-import {
+import { cookies } from "next/headers";
+import { io } from "next/cache";
+
+import { getAuth } from "firebase-admin/auth";
+
+import adminApp, {
   adminDb,
   adminStorage,
 } from "../../../../../lib/firebase-admin";
@@ -23,6 +28,18 @@ function denied(status: number, message: string) {
   );
 }
 
+function rangeNotSatisfiable(fileSize: number) {
+  return new Response(null, {
+    status: 416,
+    headers: {
+      "Content-Range": `bytes */${fileSize}`,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 export async function GET(
   request: Request,
   context: {
@@ -30,14 +47,51 @@ export async function GET(
   }
 ) {
   try {
+    // PERFORM AUDIO AUTHORIZATION AT REQUEST TIME
+    await io();
+
+    // ========================================
+    // VERIFY LISTENER ACCOUNT
+    // ========================================
+
+    const cookieStore = await cookies();
+
+    const session =
+      cookieStore.get("lmr_session")?.value;
+
+    if (!session) {
+      return denied(
+        401,
+        "Sign in to listen to LOCAL MUSIC RADIO."
+      );
+    }
+
+    try {
+      await getAuth(adminApp).verifySessionCookie(
+        session,
+        true
+      );
+    } catch {
+      return denied(
+        401,
+        "Your session is invalid or expired. Please sign in again."
+      );
+    }
+
+    // ========================================
+    // VALIDATE SONG ID
+    // ========================================
+
     const { songId } = await context.params;
 
-    // Validate the requested song ID.
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(songId)) {
       return denied(400, "Invalid song ID.");
     }
 
-    // Load Monroe's shared playback schedule.
+    // ========================================
+    // LOAD MONROE PLAYBACK SCHEDULE
+    // ========================================
+
     const playbackSnapshot = await adminDb
       .collection("stationPlayback")
       .doc(STATION_ID)
@@ -81,13 +135,17 @@ export async function GET(
       );
     }
 
-    // Authorize the currently scheduled song.
+    // ========================================
+    // AUTHORIZE SCHEDULED SONG
+    // ========================================
+
     const isCurrentSong =
       playback.currentSongId === songId &&
       now >= startMs &&
       now < endMs;
 
-    // Allow the previous song briefly after its end.
+    // PREVIOUS SONG TRANSITION GRACE
+
     const isPreviousSong =
       typeof playback.previousSongId === "string" &&
       playback.previousSongId === songId &&
@@ -95,8 +153,8 @@ export async function GET(
       now >= previousEndMs &&
       now < previousEndMs + TRANSITION_GRACE_MS;
 
-    // Allow a short grace period if the scheduler
-    // has not yet advanced the current song.
+    // CURRENT SONG TRANSITION GRACE
+
     const isCurrentTransitionGrace =
       playback.currentSongId === songId &&
       now >= endMs &&
@@ -113,7 +171,10 @@ export async function GET(
       );
     }
 
-    // Confirm Monroe is an active station.
+    // ========================================
+    // VERIFY STATION
+    // ========================================
+
     const stationSnapshot = await adminDb
       .collection("stations")
       .doc(STATION_ID)
@@ -129,7 +190,10 @@ export async function GET(
       );
     }
 
-    // Confirm the song is approved for Monroe.
+    // ========================================
+    // VERIFY SONG APPROVAL
+    // ========================================
+
     const songSnapshot = await adminDb
       .collection("songs")
       .doc(songId)
@@ -154,14 +218,19 @@ export async function GET(
       );
     }
 
-    // Only use the trusted Firestore storage path.
+    // ========================================
+    // VERIFY STORAGE PATH
+    // ========================================
+
     const storagePath = song.storagePath;
+
+    const expectedPath = new RegExp(
+      `^music-library/${songId}/[a-zA-Z0-9_-]+\\.mp3$`
+    );
 
     if (
       typeof storagePath !== "string" ||
-      !new RegExp(
-        `^music-library/${songId}/[a-zA-Z0-9_-]+\\.mp3$`
-      ).test(storagePath)
+      !expectedPath.test(storagePath)
     ) {
       return denied(
         403,
@@ -173,7 +242,10 @@ export async function GET(
       .bucket()
       .file(storagePath);
 
-    // Check whether the MP3 exists.
+    // ========================================
+    // CHECK AUDIO FILE
+    // ========================================
+
     let metadata;
 
     try {
@@ -184,7 +256,8 @@ export async function GET(
         error
       );
 
-      const code = (error as { code?: number }).code;
+      const code =
+        (error as { code?: number }).code;
 
       if (code === 404) {
         return denied(
@@ -211,8 +284,12 @@ export async function GET(
       );
     }
 
-    // Read the requested byte range.
-    const rangeHeader = request.headers.get("range");
+    // ========================================
+    // PROCESS AUDIO BYTE RANGE
+    // ========================================
+
+    const rangeHeader =
+      request.headers.get("range");
 
     let start = 0;
 
@@ -222,19 +299,13 @@ export async function GET(
     );
 
     if (rangeHeader) {
-      const match = /^bytes=(\d+)-(\d*)$/.exec(
-        rangeHeader.trim()
-      );
+      const match =
+        /^bytes=(\d+)-(\d*)$/.exec(
+          rangeHeader.trim()
+        );
 
       if (!match) {
-        return new Response(null, {
-          status: 416,
-          headers: {
-            "Content-Range": `bytes */${fileSize}`,
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-          },
-        });
+        return rangeNotSatisfiable(fileSize);
       }
 
       start = Number(match[1]);
@@ -243,14 +314,7 @@ export async function GET(
         !Number.isSafeInteger(start) ||
         start >= fileSize
       ) {
-        return new Response(null, {
-          status: 416,
-          headers: {
-            "Content-Range": `bytes */${fileSize}`,
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-          },
-        });
+        return rangeNotSatisfiable(fileSize);
       }
 
       const requestedEnd = match[2]
@@ -261,14 +325,7 @@ export async function GET(
         !Number.isSafeInteger(requestedEnd) ||
         requestedEnd < start
       ) {
-        return new Response(null, {
-          status: 416,
-          headers: {
-            "Content-Range": `bytes */${fileSize}`,
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-          },
-        });
+        return rangeNotSatisfiable(fileSize);
       }
 
       end = Math.min(
@@ -280,11 +337,15 @@ export async function GET(
 
     const length = end - start + 1;
 
-    // Stream only the authorized audio range.
-    const nodeStream = audioFile.createReadStream({
-      start,
-      end,
-    });
+    // ========================================
+    // STREAM AUTHORIZED AUDIO
+    // ========================================
+
+    const nodeStream =
+      audioFile.createReadStream({
+        start,
+        end,
+      });
 
     const webStream = Readable.toWeb(
       nodeStream
@@ -295,21 +356,23 @@ export async function GET(
       headers: {
         "Content-Type": "audio/mpeg",
         "Content-Length": String(length),
-        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+        "Content-Range":
+          `bytes ${start}-${end}/${fileSize}`,
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
+
   } catch (error) {
     console.error(
-      "Secure audio delivery failed:",
+      "Secure radio audio delivery failed:",
       error
     );
 
     return denied(
       500,
-      "Unable to deliver audio."
+      "Unable to deliver radio audio."
     );
   }
 }

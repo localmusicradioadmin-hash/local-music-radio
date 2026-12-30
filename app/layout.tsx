@@ -36,6 +36,7 @@ export default function RootLayout({
       <body className="flex min-h-full flex-col bg-black text-white">
 
         {/* STICKY GLOBAL HEADER */}
+
         <header className="sticky top-0 z-50 border-b border-red-600 bg-gray-950 shadow-lg">
 
           <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 md:px-8">
@@ -54,6 +55,7 @@ export default function RootLayout({
         </header>
 
         {/* WEBSITE CONTENT */}
+
         <div className="flex-1">
           {children}
         </div>

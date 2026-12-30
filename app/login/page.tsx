@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import {
   onAuthStateChanged,
@@ -13,6 +14,8 @@ import {
 import { auth } from "../../lib/firebase";
 
 export default function LoginPage() {
+  const router = useRouter();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -33,6 +36,25 @@ export default function LoginPage() {
     return () => unsubscribe();
   }, []);
 
+  async function createWebsiteSession(
+    currentUser: User
+  ) {
+    const idToken = await currentUser.getIdToken(true);
+
+    const response = await fetch("/api/auth/session", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      credentials: "same-origin",
+      body: JSON.stringify({ idToken }),
+    });
+
+    if (!response.ok) {
+      throw new Error("Unable to create website session.");
+    }
+  }
+
   async function handleLogin(
     event: React.FormEvent<HTMLFormElement>
   ) {
@@ -44,14 +66,19 @@ export default function LoginPage() {
     setMessage("");
 
     try {
-      await signInWithEmailAndPassword(
+      const result = await signInWithEmailAndPassword(
         auth,
         email.trim(),
         password
       );
 
+      await createWebsiteSession(result.user);
+
       setPassword("");
       setMessage("Signed in successfully!");
+
+      router.replace("/");
+      router.refresh();
     } catch (error: unknown) {
       console.error("Login failed:", error);
 
@@ -81,7 +108,7 @@ export default function LoginPage() {
 
         default:
           setMessage(
-            "Invalid email or password. Please try again."
+            "Unable to sign in. Check your credentials and try again."
           );
       }
     } finally {
@@ -90,6 +117,8 @@ export default function LoginPage() {
   }
 
   async function handleLogout() {
+    if (loading) return;
+
     setLoading(true);
     setMessage("");
 
@@ -108,9 +137,11 @@ export default function LoginPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-black p-6 text-white">
+
       <div className="w-full max-w-md rounded-2xl border border-gray-800 bg-gray-950 p-8">
 
         <div className="text-center">
+
           <Link
             href="/"
             className="text-sm text-red-500 hover:underline"
@@ -125,6 +156,7 @@ export default function LoginPage() {
           <p className="mt-3 text-gray-400">
             Your music. Your artists. Your account.
           </p>
+
         </div>
 
         {checking ? (
@@ -135,6 +167,7 @@ export default function LoginPage() {
           <div className="mt-8 text-center">
 
             <div className="rounded-xl bg-gray-900 p-6">
+
               <p className="text-lg font-bold text-green-400">
                 YOU ARE SIGNED IN
               </p>
@@ -146,14 +179,32 @@ export default function LoginPage() {
               <p className="mt-2 break-all text-sm text-gray-400">
                 {user.email}
               </p>
+
             </div>
 
-            <Link
-              href="/"
-              className="mt-6 block rounded-lg bg-red-600 px-6 py-3 font-bold hover:bg-red-700"
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                setLoading(true);
+                setMessage("");
+
+                try {
+                  await createWebsiteSession(user);
+                  router.replace("/");
+                  router.refresh();
+                } catch {
+                  setMessage(
+                    "Please sign out and sign in again to refresh your session."
+                  );
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="mt-6 block w-full rounded-lg bg-red-600 px-6 py-3 font-bold hover:bg-red-700 disabled:opacity-50"
             >
               GO TO RADIO
-            </Link>
+            </button>
 
             <button
               type="button"
@@ -163,12 +214,14 @@ export default function LoginPage() {
             >
               {loading ? "PLEASE WAIT..." : "SIGN OUT"}
             </button>
+
           </div>
         ) : (
           <form
             onSubmit={handleLogin}
             className="mt-8 space-y-5"
           >
+
             <div>
               <label
                 htmlFor="email"
@@ -230,6 +283,7 @@ export default function LoginPage() {
                 Create Account
               </Link>
             </p>
+
           </form>
         )}
 
@@ -243,6 +297,7 @@ export default function LoginPage() {
         )}
 
       </div>
+
     </main>
   );
 }

@@ -202,7 +202,7 @@ export default function AccountMenu() {
     };
   }, [open]);
 
-  // SIGN OUT
+  // SIGN OUT OF WEBSITE SESSION AND FIREBASE
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -211,17 +211,37 @@ export default function AccountMenu() {
     setMessage("");
 
     try {
+      // CLEAR SERVER-SIDE SESSION FIRST
+
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          "Unable to clear website session."
+        );
+      }
+
+      // SIGN OUT OF FIREBASE
+
       await signOut(auth);
 
+      setUser(null);
       setIsAdmin(false);
       setOpen(false);
       setPhotoURL("");
       setDisplayName("");
+
+      // RETURN TO WEBSITE ENTRANCE
+
+      window.location.replace("/");
     } catch (error) {
       console.error("Sign-out failed:", error);
 
       setMessage(
-        "Unable to sign out. Please try again."
+        "Unable to sign out completely. Please try again."
       );
     } finally {
       setSigningOut(false);
@@ -243,6 +263,7 @@ export default function AccountMenu() {
   if (!user) {
     return (
       <div className="flex flex-wrap items-center gap-3">
+
         <Link
           href="/login"
           className="rounded-lg border border-gray-600 px-4 py-2 text-sm font-bold hover:bg-gray-800"
@@ -256,6 +277,7 @@ export default function AccountMenu() {
         >
           CREATE ACCOUNT
         </Link>
+
       </div>
     );
   }
@@ -264,6 +286,8 @@ export default function AccountMenu() {
 
   return (
     <div ref={menuRef} className="relative">
+
+      {/* ACCOUNT BUTTON */}
 
       <button
         type="button"
@@ -330,7 +354,7 @@ export default function AccountMenu() {
 
           </div>
 
-          {/* NAVIGATION */}
+          {/* ACCOUNT NAVIGATION */}
 
           <nav
             aria-label="Account navigation"
@@ -379,6 +403,8 @@ export default function AccountMenu() {
             </button>
 
           </nav>
+
+          {/* ERROR MESSAGE */}
 
           {message && (
             <p
