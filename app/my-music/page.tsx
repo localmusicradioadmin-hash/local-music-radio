@@ -10,7 +10,6 @@ import {
 
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -24,10 +23,6 @@ import PersonalMusicPlayer, {
   type PersonalSong,
 } from "../../components/PersonalMusicPlayer";
 
-type Favorite = {
-  songId: string;
-};
-
 type SongDetails = PersonalSong & {
   onDemandEnabled: boolean;
 };
@@ -36,7 +31,7 @@ export default function MyMusicPage() {
   const [user, setUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
 
   const [songs, setSongs] = useState<
     Record<string, SongDetails>
@@ -44,24 +39,27 @@ export default function MyMusicPage() {
 
   const [loading, setLoading] = useState(true);
   const [loadingDetails, setLoadingDetails] = useState(false);
-
-  const [removingId, setRemovingId] = useState("");
   const [message, setMessage] = useState("");
 
-  // AUTHENTICATION
+  // CHECK LISTENER ACCOUNT
 
   useEffect(() => {
-    return onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setCheckingAuth(false);
-    });
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (currentUser) => {
+        setUser(currentUser);
+        setCheckingAuth(false);
+      }
+    );
+
+    return () => unsubscribe();
   }, []);
 
-  // LOAD SAVED SONGS
+  // WATCH FAVORITED SONGS
 
   useEffect(() => {
     if (!user) {
-      setFavorites([]);
+      setFavoriteIds([]);
       setSongs({});
       setLoading(false);
       return;
@@ -79,20 +77,18 @@ export default function MyMusicPage() {
       orderBy("createdAt", "desc")
     );
 
-    return onSnapshot(
+    const unsubscribe = onSnapshot(
       favoritesQuery,
       (snapshot) => {
-        setFavorites(
-          snapshot.docs.map((item) => ({
-            songId: item.id,
-          }))
+        setFavoriteIds(
+          snapshot.docs.map((item) => item.id)
         );
 
         setLoading(false);
       },
       (error) => {
         console.error(
-          "Library loading failed:",
+          "Music library loading failed:",
           error
         );
 
@@ -103,12 +99,14 @@ export default function MyMusicPage() {
         setLoading(false);
       }
     );
+
+    return () => unsubscribe();
   }, [user]);
 
-  // LOAD SONG INFORMATION
+  // LOAD SONG DETAILS
 
   useEffect(() => {
-    if (!user || favorites.length === 0) {
+    if (!user || favoriteIds.length === 0) {
       setSongs({});
       setLoadingDetails(false);
       return;
@@ -121,17 +119,15 @@ export default function MyMusicPage() {
     async function loadSongDetails() {
       try {
         const results = await Promise.all(
-          favorites.map(async ({ songId }) => {
+          favoriteIds.map(async (songId) => {
             try {
-              const songSnapshot = await getDoc(
+              const snapshot = await getDoc(
                 doc(db, "songs", songId)
               );
 
-              if (!songSnapshot.exists()) {
-                return null;
-              }
+              if (!snapshot.exists()) return null;
 
-              const data = songSnapshot.data();
+              const data = snapshot.data();
 
               if (data.published !== true) {
                 return null;
@@ -210,7 +206,7 @@ export default function MyMusicPage() {
               } satisfies SongDetails;
             } catch (error) {
               console.error(
-                "Song loading failed:",
+                "Unable to load song:",
                 error
               );
 
@@ -232,13 +228,13 @@ export default function MyMusicPage() {
         setSongs(songMap);
       } catch (error) {
         console.error(
-          "Unable to load music library:",
+          "Music library failed:",
           error
         );
 
         if (active) {
           setMessage(
-            "Unable to load your music library."
+            "Unable to load your saved music."
           );
         }
       } finally {
@@ -253,62 +249,27 @@ export default function MyMusicPage() {
     return () => {
       active = false;
     };
-  }, [favorites, user]);
+  }, [favoriteIds, user]);
 
-  // APPROVED PERSONAL MUSIC
+  // BUILD PLAYABLE MUSIC LIBRARY
 
   const playableSongs = useMemo<PersonalSong[]>(
     () =>
-      favorites
-        .map(({ songId }) => songs[songId])
+      favoriteIds
+        .map((songId) => songs[songId])
         .filter(
           (song): song is SongDetails =>
-            Boolean(song) && song.onDemandEnabled
+            Boolean(song) &&
+            song.onDemandEnabled === true
         )
-        .map(({ id, title, artistName, artwork }) => ({
-          id,
-          title,
-          artistName,
-          artwork,
+        .map((song) => ({
+          id: song.id,
+          title: song.title,
+          artistName: song.artistName,
+          artwork: song.artwork,
         })),
-    [favorites, songs]
+    [favoriteIds, songs]
   );
-
-  // REMOVE SAVED SONG
-
-  async function handleRemove(songId: string) {
-    if (!user || removingId) return;
-
-    setRemovingId(songId);
-    setMessage("");
-
-    try {
-      await deleteDoc(
-        doc(
-          db,
-          "listenerFavorites",
-          user.uid,
-          "songs",
-          songId
-        )
-      );
-
-      setMessage(
-        "Song removed from your music library."
-      );
-    } catch (error) {
-      console.error(
-        "Unable to remove song:",
-        error
-      );
-
-      setMessage(
-        "Unable to remove this song. Please try again."
-      );
-    } finally {
-      setRemovingId("");
-    }
-  }
 
   // CHECKING ACCOUNT
 
@@ -329,11 +290,11 @@ export default function MyMusicPage() {
         <div className="w-full max-w-md rounded-2xl bg-gray-900 p-8 text-center">
 
           <h1 className="text-3xl font-bold text-red-500">
-            MY MUSIC LIBRARY
+            MY MUSIC
           </h1>
 
           <p className="mt-4 text-gray-400">
-            Sign in to access your saved music.
+            Sign in to listen to your saved music.
           </p>
 
           <Link
@@ -376,214 +337,82 @@ export default function MyMusicPage() {
         <header className="mt-8">
 
           <h1 className="text-4xl font-bold text-red-500">
-            MY MUSIC LIBRARY
+            MY MUSIC
           </h1>
 
           <p className="mt-3 text-gray-400">
-            Every song you like is automatically saved here.
-            Listen anytime, in your own order.
+            Your favorite songs, ready whenever you are.
           </p>
 
         </header>
 
-        {/* PERSONAL MUSIC PLAYER */}
+        {/* PERSONAL MUSIC PLAYER AND SONG LIST */}
 
         <section className="mt-10">
 
-          <PersonalMusicPlayer
-            key={user.uid}
-            songs={playableSongs}
-          />
-
-          {loadingDetails && (
-            <p className="mt-3 text-center text-sm text-gray-400">
-              Loading your songs...
-            </p>
-          )}
-
-          {!loadingDetails &&
-            !loading &&
-            favorites.length > 0 &&
-            playableSongs.length === 0 && (
-              <p className="mt-4 rounded-xl border border-yellow-900 bg-yellow-950 p-5 text-center text-yellow-300">
-                Your songs are saved, but none are currently
-                approved for on-demand playback.
-              </p>
-            )}
-
-        </section>
-
-        {/* ALL SAVED SONGS */}
-
-        <section className="mt-8 rounded-2xl border border-gray-800 bg-gray-950 p-6">
-
-          <div className="mb-6">
-
-            <h2 className="text-2xl font-bold">
-              🎵 ALL SAVED SONGS
-            </h2>
-
-            <p className="mt-2 text-sm text-gray-400">
-              Your songs stay here until you remove them.
-            </p>
-
-          </div>
-
-          {loading ? (
-            <p className="text-gray-400">
-              Loading your library...
-            </p>
-          ) : favorites.length === 0 ? (
-            <div className="rounded-xl bg-gray-900 p-8 text-center">
+          {loading || loadingDetails ? (
+            <div className="rounded-2xl bg-gray-950 p-8 text-center text-gray-400">
+              Loading your music library...
+            </div>
+          ) : favoriteIds.length === 0 ? (
+            <div className="rounded-2xl border border-gray-800 bg-gray-950 p-8 text-center">
 
               <p className="text-5xl">❤️</p>
 
-              <h3 className="mt-4 text-xl font-bold">
-                Your library is empty
-              </h3>
+              <h2 className="mt-4 text-2xl font-bold">
+                Your music library is empty
+              </h2>
 
               <p className="mt-3 text-gray-400">
                 Like songs while listening to Monroe Live
-                to add them automatically.
+                and they'll automatically appear here.
               </p>
 
               <Link
                 href="/#live"
-                className="mt-6 inline-block rounded-lg bg-red-600 px-6 py-3 font-bold"
+                className="mt-6 inline-block rounded-lg bg-red-600 px-6 py-3 font-bold hover:bg-red-700"
               >
                 DISCOVER MUSIC
               </Link>
 
             </div>
           ) : (
-            <div className="space-y-3">
+            <>
 
-              {favorites.map(({ songId }, index) => {
-                const song = songs[songId];
+              <PersonalMusicPlayer
+                key={user.uid}
+                songs={playableSongs}
+              />
 
-                return (
-                  <article
-                    key={songId}
-                    className="flex flex-wrap items-center gap-4 rounded-xl bg-gray-900 p-4"
-                  >
+              {playableSongs.length === 0 && (
+                <p className="mt-4 rounded-xl border border-yellow-900 bg-yellow-950 p-5 text-center text-sm text-yellow-300">
+                  Your liked songs are saved, but none
+                  are currently approved for personal playback.
+                </p>
+              )}
 
-                    {/* ARTWORK */}
+              {playableSongs.length < favoriteIds.length && (
+                <p className="mt-4 text-center text-sm text-gray-500">
+                  Some saved songs are unavailable for
+                  personal playback until approved.
+                </p>
+              )}
 
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-800">
-
-                      {song?.artwork ? (
-                        <img
-                          src={song.artwork}
-                          alt={`${song.title} artwork`}
-                          className="h-full w-full object-contain"
-                        />
-                      ) : (
-                        <span className="text-2xl">
-                          🎵
-                        </span>
-                      )}
-
-                    </div>
-
-                    {/* SONG INFORMATION */}
-
-                    <div className="min-w-0 flex-1">
-
-                      <p className="font-bold">
-                        {index + 1}.{" "}
-                        {song?.title ||
-                          (loadingDetails
-                            ? "Loading song..."
-                            : "Song unavailable")}
-                      </p>
-
-                      <p className="mt-1 text-sm text-gray-400">
-                        {song?.artistName ||
-                          "Unknown Artist"}
-                      </p>
-
-                      {song && (
-                        <p
-                          className={
-                            song.onDemandEnabled
-                              ? "mt-2 text-xs text-green-400"
-                              : "mt-2 text-xs text-yellow-400"
-                          }
-                        >
-                          {song.onDemandEnabled
-                            ? "▶ Ready to play"
-                            : "Saved, awaiting playback approval"}
-                        </p>
-                      )}
-
-                    </div>
-
-                    {/* REMOVE BUTTON */}
-
-                    <button
-                      type="button"
-                      disabled={removingId === songId}
-                      onClick={() =>
-                        void handleRemove(songId)
-                      }
-                      className="rounded-lg border border-red-700 px-4 py-2 text-sm font-bold text-red-400 hover:bg-red-950 disabled:opacity-50"
-                    >
-                      {removingId === songId
-                        ? "REMOVING..."
-                        : "REMOVE"}
-                    </button>
-
-                  </article>
-                );
-              })}
-
-            </div>
+            </>
           )}
 
         </section>
 
-        {/* CUSTOM PLAYLISTS */}
-
-        <section className="mt-8 rounded-2xl border border-gray-800 bg-gray-950 p-6">
-
-          <h2 className="text-2xl font-bold">
-            🎵 CUSTOM PLAYLISTS
-          </h2>
-
-          <p className="mt-3 text-gray-400">
-            Optional playlists let you organize songs
-            from your library into your own collections.
+        {message && (
+          <p
+            role="status"
+            className="mt-6 text-center text-sm text-gray-300"
+          >
+            {message}
           </p>
-
-          <div className="mt-6 rounded-xl bg-gray-900 p-8 text-center">
-
-            <p className="text-4xl">🎧</p>
-
-            <h3 className="mt-4 text-xl font-bold">
-              Organize your music your way
-            </h3>
-
-            <p className="mt-3 text-gray-400">
-              Custom playlist creation and sharing are coming next.
-              Your main library works without them.
-            </p>
-
-          </div>
-
-        </section>
+        )}
 
       </div>
-
-      {/* STATUS MESSAGE */}
-
-      {message && (
-        <p
-          role="status"
-          className="mx-auto mt-6 max-w-4xl text-center text-sm text-gray-300"
-        >
-          {message}
-        </p>
-      )}
 
     </main>
   );
