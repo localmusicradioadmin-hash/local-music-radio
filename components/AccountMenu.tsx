@@ -33,7 +33,7 @@ export default function AccountMenu() {
 
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // CHECK AUTHENTICATION AND ADMINISTRATOR ROLE
+  // CHECK AUTHENTICATION
 
   useEffect(() => {
     let active = true;
@@ -55,9 +55,8 @@ export default function AccountMenu() {
         if (!currentUser) return;
 
         try {
-          const token = await currentUser.getIdTokenResult(
-            true
-          );
+          const token =
+            await currentUser.getIdTokenResult(true);
 
           if (active && version === authVersion) {
             setIsAdmin(token.claims.admin === true);
@@ -94,7 +93,10 @@ export default function AccountMenu() {
     let active = true;
     let photoVersion = 0;
 
-    setDisplayName(user.displayName || "Music Listener");
+    setDisplayName(
+      user.displayName || "Music Listener"
+    );
+
     setPhotoURL("");
 
     const unsubscribe = onSnapshot(
@@ -105,6 +107,8 @@ export default function AccountMenu() {
         const data = snapshot.exists()
           ? (snapshot.data() as Profile)
           : null;
+
+        if (!active) return;
 
         setDisplayName(
           data?.displayName ||
@@ -159,7 +163,7 @@ export default function AccountMenu() {
     };
   }, [user]);
 
-  // CLOSE MENU WHEN CLICKING OUTSIDE
+  // CLOSE DROPDOWN
 
   useEffect(() => {
     if (!open) return;
@@ -167,7 +171,9 @@ export default function AccountMenu() {
     function handleOutsideClick(event: MouseEvent) {
       if (
         menuRef.current &&
-        !menuRef.current.contains(event.target as Node)
+        !menuRef.current.contains(
+          event.target as Node
+        )
       ) {
         setOpen(false);
       }
@@ -202,7 +208,7 @@ export default function AccountMenu() {
     };
   }, [open]);
 
-  // SIGN OUT OF WEBSITE SESSION AND FIREBASE
+  // SIGN OUT
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -211,20 +217,19 @@ export default function AccountMenu() {
     setMessage("");
 
     try {
-      // CLEAR SERVER-SIDE SESSION FIRST
-
-      const response = await fetch("/api/auth/logout", {
-        method: "POST",
-        credentials: "same-origin",
-      });
+      const response = await fetch(
+        "/api/auth/logout",
+        {
+          method: "POST",
+          credentials: "same-origin",
+        }
+      );
 
       if (!response.ok) {
         throw new Error(
           "Unable to clear website session."
         );
       }
-
-      // SIGN OUT OF FIREBASE
 
       await signOut(auth);
 
@@ -233,8 +238,6 @@ export default function AccountMenu() {
       setOpen(false);
       setPhotoURL("");
       setDisplayName("");
-
-      // RETURN TO WEBSITE ENTRANCE
 
       window.location.replace("/");
     } catch (error) {
@@ -248,59 +251,45 @@ export default function AccountMenu() {
     }
   }
 
-  // CHECKING ACCOUNT
+  // HIDE HEADER ACCOUNT CONTROLS
+  // UNTIL AUTHENTICATION FINISHES
 
   if (checking) {
-    return (
-      <div className="text-sm text-gray-400">
-        Checking account...
-      </div>
-    );
+    return null;
   }
 
-  // SIGNED OUT
+  // SIGNED OUT:
+  // NO SIGN IN OR CREATE ACCOUNT
+  // BUTTONS IN THE TOP HEADER
 
   if (!user) {
-    return (
-      <div className="flex flex-wrap items-center gap-3">
-
-        <Link
-          href="/login"
-          className="rounded-lg border border-gray-600 px-4 py-2 text-sm font-bold hover:bg-gray-800"
-        >
-          SIGN IN
-        </Link>
-
-        <Link
-          href="/register"
-          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold hover:bg-red-700"
-        >
-          CREATE ACCOUNT
-        </Link>
-
-      </div>
-    );
+    return null;
   }
 
-  // SIGNED IN
+  // SIGNED-IN ACCOUNT MENU
 
   return (
-    <div ref={menuRef} className="relative">
+    <div
+      ref={menuRef}
+      className="relative"
+    >
 
       {/* ACCOUNT BUTTON */}
 
       <button
         type="button"
-        onClick={() => setOpen((previous) => !previous)}
+        onClick={() =>
+          setOpen((previous) => !previous)
+        }
         aria-expanded={open}
         aria-haspopup="true"
         aria-controls="lmr-account-dropdown"
-        className="flex items-center gap-3 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 hover:bg-gray-800"
+        className="flex max-w-full items-center gap-3 rounded-xl border border-gray-600 bg-gray-900 px-3 py-2 text-white shadow-lg transition hover:border-red-500 hover:bg-gray-800"
       >
 
         {/* PROFILE PICTURE */}
 
-        <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-red-600 bg-gray-800">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-red-600 bg-gray-800">
 
           {photoURL ? (
             <img
@@ -309,18 +298,28 @@ export default function AccountMenu() {
               className="h-full w-full object-cover"
             />
           ) : (
-            <span className="text-xl">👤</span>
+            <span
+              aria-hidden="true"
+              className="text-xl"
+            >
+              👤
+            </span>
           )}
 
         </div>
 
-        {/* ACCOUNT NAME */}
+        {/* BRIGHT WHITE ACCOUNT NAME */}
 
-        <span className="max-w-36 truncate text-sm font-bold">
+        <span className="max-w-36 truncate text-sm font-extrabold text-white sm:text-base">
           {displayName}
         </span>
 
-        <span aria-hidden="true">
+        {/* BRIGHT WHITE DROPDOWN ARROW */}
+
+        <span
+          aria-hidden="true"
+          className="ml-1 text-sm font-bold text-white"
+        >
           {open ? "▲" : "▼"}
         </span>
 
@@ -331,18 +330,18 @@ export default function AccountMenu() {
       {open && (
         <div
           id="lmr-account-dropdown"
-          className="absolute right-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-700 bg-gray-950 p-3 shadow-xl"
+          className="absolute right-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-700 bg-gray-950 p-3 text-white shadow-xl"
         >
 
           {/* ACCOUNT DETAILS */}
 
           <div className="border-b border-gray-800 p-3">
 
-            <p className="truncate font-bold">
+            <p className="truncate font-extrabold text-white">
               {displayName}
             </p>
 
-            <p className="mt-1 break-all text-xs text-gray-400">
+            <p className="mt-1 break-all text-xs text-gray-300">
               {user.email}
             </p>
 
@@ -364,7 +363,7 @@ export default function AccountMenu() {
             <Link
               href="/profile"
               onClick={() => setOpen(false)}
-              className="block rounded-lg px-3 py-3 hover:bg-gray-800"
+              className="block rounded-lg px-3 py-3 font-semibold text-white hover:bg-gray-800"
             >
               👤 MY PROFILE
             </Link>
@@ -372,9 +371,9 @@ export default function AccountMenu() {
             <Link
               href="/my-music"
               onClick={() => setOpen(false)}
-              className="block rounded-lg px-3 py-3 hover:bg-gray-800"
+              className="block rounded-lg px-3 py-3 font-semibold text-white hover:bg-gray-800"
             >
-              ❤️ MY MUSIC
+              ❤️ MY LIBRARY
             </Link>
 
             {/* ADMINISTRATOR ONLY */}
@@ -395,11 +394,11 @@ export default function AccountMenu() {
               type="button"
               onClick={() => void handleSignOut()}
               disabled={signingOut}
-              className="w-full rounded-lg px-3 py-3 text-left text-red-400 hover:bg-gray-800 disabled:opacity-50"
+              className="w-full rounded-lg px-3 py-3 text-left font-semibold text-red-400 hover:bg-gray-800 disabled:opacity-50"
             >
               {signingOut
                 ? "SIGNING OUT..."
-                : "🚪 SIGN OUT"}
+                : "SIGN OUT"}
             </button>
 
           </nav>

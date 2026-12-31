@@ -15,10 +15,11 @@ type ArtistProfileProps = {
   params: Promise<{ slug: string }>;
 };
 
+// VERIFY LISTENER SESSION
+
 async function ProtectedArtistProfile({
   params,
 }: ArtistProfileProps) {
-  // Wait until an actual request arrives.
   await connection();
 
   const cookieStore = await cookies();
@@ -55,6 +56,8 @@ async function ProtectedArtistProfile({
     </main>
   );
 }
+
+// ARTIST PROFILE PAGE
 
 export default function ArtistProfilePage({
   params,

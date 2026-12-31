@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { getAuth } from "firebase-admin/auth";
 
@@ -12,6 +13,7 @@ export const instant = false;
 
 // VERIFY LISTENER SESSION
 async function ProtectedNewReleases() {
+  await connection();
   const cookieStore = await cookies();
 
   const session = cookieStore.get("lmr_session")?.value;
