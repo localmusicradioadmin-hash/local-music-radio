@@ -5,16 +5,65 @@ import adminApp from "../../../../lib/firebase-admin";
 
 const SESSION_DURATION_MS = 5 * 24 * 60 * 60 * 1000;
 
+// APPROVED WEBSITE ORIGINS
+
+const PRODUCTION_ORIGINS = [
+  "https://localmusicradio.online",
+  "https://www.localmusicradio.online",
+];
+
+const DEVELOPMENT_ORIGINS = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:3001",
+];
+
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) {
+    return false;
+  }
+
+  if (PRODUCTION_ORIGINS.includes(origin)) {
+    return true;
+  }
+
+  if (
+    process.env.NODE_ENV !== "production" &&
+    DEVELOPMENT_ORIGINS.includes(origin)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function errorResponse(status: number, message: string) {
+  return NextResponse.json(
+    { error: message },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    }
+  );
+}
+
 export async function POST(request: NextRequest) {
   try {
+    // VERIFY REQUEST ORIGIN
+
     const origin = request.headers.get("origin");
 
-    if (origin !== request.nextUrl.origin) {
-      return NextResponse.json(
-        { error: "Invalid request origin." },
-        { status: 403 }
+    if (!isAllowedOrigin(origin)) {
+      return errorResponse(
+        403,
+        "Invalid request origin."
       );
     }
+
+    // READ FIREBASE TOKEN
 
     const body = await request.json();
 
@@ -24,11 +73,13 @@ export async function POST(request: NextRequest) {
         : "";
 
     if (!idToken) {
-      return NextResponse.json(
-        { error: "Authentication token required." },
-        { status: 401 }
+      return errorResponse(
+        401,
+        "Authentication token required."
       );
     }
+
+    // VERIFY FIREBASE ACCOUNT
 
     const firebaseAuth = getAuth(adminApp);
 
@@ -37,15 +88,22 @@ export async function POST(request: NextRequest) {
       true
     );
 
-    const signedInRecently =
-      Date.now() / 1000 - decoded.auth_time < 300;
+    // REQUIRE RECENT SIGN-IN
 
-    if (!signedInRecently) {
-      return NextResponse.json(
-        { error: "Please sign in again." },
-        { status: 401 }
+    const secondsSinceLogin =
+      Date.now() / 1000 - decoded.auth_time;
+
+    if (
+      secondsSinceLogin < 0 ||
+      secondsSinceLogin >= 300
+    ) {
+      return errorResponse(
+        401,
+        "Please sign out and sign in again."
       );
     }
+
+    // CREATE SECURE SESSION
 
     const sessionCookie =
       await firebaseAuth.createSessionCookie(idToken, {
@@ -56,21 +114,29 @@ export async function POST(request: NextRequest) {
       success: true,
     });
 
-    response.cookies.set("lmr_session", sessionCookie, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: SESSION_DURATION_MS / 1000,
-    });
+    response.cookies.set(
+      "lmr_session",
+      sessionCookie,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: SESSION_DURATION_MS / 1000,
+      }
+    );
 
     return response;
-  } catch (error) {
-    console.error("Session creation failed:", error);
 
-    return NextResponse.json(
-      { error: "Unable to create session." },
-      { status: 401 }
+  } catch (error) {
+    console.error(
+      "Session creation failed:",
+      error
+    );
+
+    return errorResponse(
+      401,
+      "Unable to create website session."
     );
   }
 }
