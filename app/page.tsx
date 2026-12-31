@@ -2,22 +2,21 @@ import { Suspense } from "react";
 import Link from "next/link";
 
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { getAuth } from "firebase-admin/auth";
 
 import adminApp from "../lib/firebase-admin";
 import HomeContent from "./HomeContent";
 
-// SERVER-SIDE AUTHENTICATION
+// KEEP EXISTING NEXT.JS NAVIGATION SETTING
 export const instant = false;
 
-// ENTRANCE SCREEN FOR VISITORS
+// ENTRANCE SCREEN FOR SIGNED-OUT VISITORS
+
 function WelcomeScreen() {
   return (
     <main className="flex min-h-[80vh] items-center justify-center bg-black p-6 text-white">
-
       <section className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-950 p-8 text-center">
-
-        {/* STATION BRANDING */}
 
         <p className="text-3xl font-black tracking-widest text-white">
           MONROE
@@ -31,10 +30,7 @@ function WelcomeScreen() {
           Your Music. Your Artists. Your Station.
         </p>
 
-        {/* ACCOUNT BUTTONS */}
-
         <div className="mt-10 space-y-4">
-
           <Link
             href="/register"
             className="block rounded-xl bg-red-600 px-6 py-4 font-bold text-white transition hover:bg-red-700"
@@ -48,17 +44,20 @@ function WelcomeScreen() {
           >
             SIGN IN
           </Link>
-
         </div>
 
       </section>
-
     </main>
   );
 }
 
-// VERIFY LISTENER SESSION
+// VERIFY WEBSITE SESSION AT REQUEST TIME
+
 async function ProtectedHomepage() {
+  // Prevent Firebase's time-sensitive session verification
+  // from running during prerendering.
+  await connection();
+
   const cookieStore = await cookies();
 
   const session = cookieStore.get("lmr_session")?.value;
@@ -74,26 +73,29 @@ async function ProtectedHomepage() {
       session,
       true
     );
-  } catch {
-    // INVALID OR EXPIRED SESSION
+  } catch (error) {
+    console.error(
+      "Homepage session verification failed:",
+      error
+    );
+
     return <WelcomeScreen />;
   }
 
-  // AUTHENTICATED LISTENER: SHOW WEBSITE
+  // AUTHENTICATED LISTENER
   return <HomeContent />;
 }
 
 // HOMEPAGE
+
 export default function HomePage() {
   return (
     <Suspense
       fallback={
         <main className="flex min-h-[70vh] items-center justify-center bg-black text-white">
-
           <p className="text-gray-400">
             Checking your account...
           </p>
-
         </main>
       }
     >

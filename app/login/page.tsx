@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import {
   onAuthStateChanged,
@@ -13,9 +12,11 @@ import {
 
 import { auth } from "../../lib/firebase";
 
-export default function LoginPage() {
-  const router = useRouter();
+type SessionError = Error & {
+  status?: number;
+};
 
+export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -36,9 +37,9 @@ export default function LoginPage() {
     return () => unsubscribe();
   }, []);
 
-  async function createWebsiteSession(
-    currentUser: User
-  ) {
+  // CREATE WEBSITE SESSION
+
+  async function createWebsiteSession(currentUser: User) {
     const idToken = await currentUser.getIdToken(true);
 
     const response = await fetch("/api/auth/session", {
@@ -47,17 +48,34 @@ export default function LoginPage() {
         "Content-Type": "application/json",
       },
       credentials: "same-origin",
+      cache: "no-store",
       body: JSON.stringify({ idToken }),
     });
 
     if (!response.ok) {
-      throw new Error("Unable to create website session.");
+      const data = await response.json().catch(() => ({}));
+
+      const error = new Error(
+        typeof data.error === "string"
+          ? data.error
+          : "Unable to create website session."
+      ) as SessionError;
+
+      error.status = response.status;
+
+      throw error;
     }
   }
 
-  async function handleLogin(
-    event: React.FormEvent<HTMLFormElement>
-  ) {
+  // ENTER RADIO AFTER SESSION CREATION
+
+  function enterRadio() {
+    window.location.replace("/");
+  }
+
+  // SIGN IN
+
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (loading) return;
@@ -66,19 +84,17 @@ export default function LoginPage() {
     setMessage("");
 
     try {
-      const result = await signInWithEmailAndPassword(
+      const credential = await signInWithEmailAndPassword(
         auth,
         email.trim(),
         password
       );
 
-      await createWebsiteSession(result.user);
+      await createWebsiteSession(credential.user);
 
       setPassword("");
-      setMessage("Signed in successfully!");
 
-      router.replace("/");
-      router.refresh();
+      enterRadio();
     } catch (error: unknown) {
       console.error("Login failed:", error);
 
@@ -89,32 +105,46 @@ export default function LoginPage() {
           ? String(error.code)
           : "";
 
-      switch (code) {
-        case "auth/invalid-email":
-          setMessage("Please enter a valid email address.");
-          break;
+      const sessionError = error as SessionError;
 
-        case "auth/too-many-requests":
-          setMessage(
-            "Too many attempts. Please try again later."
-          );
-          break;
+      if (sessionError.status) {
+        setMessage(sessionError.message);
+      } else {
+        switch (code) {
+          case "auth/invalid-email":
+            setMessage("Please enter a valid email address.");
+            break;
 
-        case "auth/network-request-failed":
-          setMessage(
-            "Network error. Check your connection."
-          );
-          break;
+          case "auth/too-many-requests":
+            setMessage(
+              "Too many login attempts. Please try again later."
+            );
+            break;
 
-        default:
-          setMessage(
-            "Unable to sign in. Check your credentials and try again."
-          );
+          case "auth/network-request-failed":
+            setMessage(
+              "Network error. Check your internet connection."
+            );
+            break;
+
+          case "auth/invalid-credential":
+            setMessage(
+              "Incorrect email or password. Please try again."
+            );
+            break;
+
+          default:
+            setMessage(
+              "Unable to sign in. Please try again."
+            );
+        }
       }
     } finally {
       setLoading(false);
     }
   }
+
+  // SIGN OUT OF BOTH SYSTEMS
 
   async function handleLogout() {
     if (loading) return;
@@ -122,14 +152,81 @@ export default function LoginPage() {
     setLoading(true);
     setMessage("");
 
+    let serverLogoutSucceeded = false;
+    let firebaseLogoutSucceeded = false;
+
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          "Unable to clear the website session."
+        );
+      }
+
+      serverLogoutSucceeded = true;
+    } catch (error) {
+      console.error("Website logout failed:", error);
+    }
+
     try {
       await signOut(auth);
-
-      setPassword("");
-      setMessage("You have signed out successfully.");
+      firebaseLogoutSucceeded = true;
     } catch (error) {
-      console.error("Logout failed:", error);
-      setMessage("Unable to sign out. Please try again.");
+      console.error("Firebase logout failed:", error);
+    }
+
+    setPassword("");
+
+    if (serverLogoutSucceeded && firebaseLogoutSucceeded) {
+      window.location.replace("/");
+      return;
+    }
+
+    if (!firebaseLogoutSucceeded) {
+      setMessage(
+        "Firebase sign-out failed. Please try again."
+      );
+    } else {
+      setMessage(
+        "Your Firebase account is signed out, but the website session could not be cleared. Please try signing out again."
+      );
+    }
+
+    setLoading(false);
+  }
+
+  // ALREADY SIGNED INTO FIREBASE
+
+  async function handleGoToRadio() {
+    if (!user || loading) return;
+
+    setLoading(true);
+    setMessage("");
+
+    try {
+      await createWebsiteSession(user);
+
+      enterRadio();
+    } catch (error) {
+      console.error("Website session failed:", error);
+
+      const sessionError = error as SessionError;
+
+      if (sessionError.status === 401) {
+        setMessage(
+          "Your previous login is too old. Please sign out and sign in again."
+        );
+      } else {
+        setMessage(
+          sessionError.message ||
+            "Unable to open the radio. Please try again."
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -150,7 +247,7 @@ export default function LoginPage() {
           </Link>
 
           <h1 className="mt-6 text-3xl font-bold text-red-500">
-            LISTENER LOGIN
+            SIGN IN
           </h1>
 
           <p className="mt-3 text-gray-400">
@@ -160,16 +257,19 @@ export default function LoginPage() {
         </div>
 
         {checking ? (
+
           <p className="mt-8 text-center text-gray-400">
             Checking your account...
           </p>
+
         ) : user ? (
+
           <div className="mt-8 text-center">
 
             <div className="rounded-xl bg-gray-900 p-6">
 
               <p className="text-lg font-bold text-green-400">
-                YOU ARE SIGNED IN
+                ACCOUNT RECOGNIZED
               </p>
 
               <p className="mt-3 text-xl font-semibold">
@@ -184,26 +284,11 @@ export default function LoginPage() {
 
             <button
               type="button"
+              onClick={() => void handleGoToRadio()}
               disabled={loading}
-              onClick={async () => {
-                setLoading(true);
-                setMessage("");
-
-                try {
-                  await createWebsiteSession(user);
-                  router.replace("/");
-                  router.refresh();
-                } catch {
-                  setMessage(
-                    "Please sign out and sign in again to refresh your session."
-                  );
-                } finally {
-                  setLoading(false);
-                }
-              }}
               className="mt-6 block w-full rounded-lg bg-red-600 px-6 py-3 font-bold hover:bg-red-700 disabled:opacity-50"
             >
-              GO TO RADIO
+              {loading ? "PLEASE WAIT..." : "GO TO RADIO"}
             </button>
 
             <button
@@ -212,11 +297,13 @@ export default function LoginPage() {
               disabled={loading}
               className="mt-3 w-full rounded-lg bg-gray-700 px-6 py-3 font-bold hover:bg-gray-600 disabled:opacity-50"
             >
-              {loading ? "PLEASE WAIT..." : "SIGN OUT"}
+              SIGN OUT
             </button>
 
           </div>
+
         ) : (
+
           <form
             onSubmit={handleLogin}
             className="mt-8 space-y-5"
@@ -285,12 +372,13 @@ export default function LoginPage() {
             </p>
 
           </form>
+
         )}
 
         {message && (
           <p
             role="status"
-            className="mt-6 text-center text-sm text-gray-300"
+            className="mt-6 rounded-lg bg-gray-900 p-4 text-center text-sm text-gray-300"
           >
             {message}
           </p>

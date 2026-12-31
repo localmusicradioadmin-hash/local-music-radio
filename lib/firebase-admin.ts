@@ -14,6 +14,10 @@ import {
 
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import { getDatabaseWithUrl } from "firebase-admin/database";
+
+const DATABASE_URL =
+  process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL?.trim();
 
 function initializeFirebaseAdmin() {
   if (getApps().length > 0) {
@@ -43,16 +47,29 @@ function initializeFirebaseAdmin() {
     );
   }
 
+  if (!DATABASE_URL) {
+    throw new Error(
+      "Firebase Realtime Database URL is not configured."
+    );
+  }
+
   return initializeApp({
     credential,
     storageBucket,
+    databaseURL: DATABASE_URL,
   });
 }
 
 const adminApp = initializeFirebaseAdmin();
 
+// EXISTING SERVICES
 export const adminDb = getFirestore(adminApp);
-
 export const adminStorage = getStorage(adminApp);
+
+// REALTIME DATABASE
+export const adminRealtimeDb = getDatabaseWithUrl(
+  DATABASE_URL!,
+  adminApp
+);
 
 export default adminApp;

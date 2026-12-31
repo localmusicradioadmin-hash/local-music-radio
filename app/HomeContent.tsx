@@ -116,32 +116,6 @@ export default function Home() {
 
       </header>
 
-      {/* MAIN NAVIGATION */}
-
-      <nav className="flex flex-wrap gap-6 bg-gray-900 p-5">
-
-        <Link href="/" className="hover:text-red-500">
-          HOME
-        </Link>
-
-        <a href="#live" className="hover:text-red-500">
-          LISTEN LIVE
-        </a>
-
-        <Link href="/artists" className="hover:text-red-500">
-          ARTISTS
-        </Link>
-
-        <Link href="/new-releases" className="hover:text-red-500">
-          NEW RELEASES
-        </Link>
-
-        <Link href="/my-music" className="hover:text-red-500">
-          MY MUSIC
-        </Link>
-
-      </nav>
-
       {/* LIVE RADIO */}
 
       <section id="live" className="bg-gray-900 p-6 md:p-10">

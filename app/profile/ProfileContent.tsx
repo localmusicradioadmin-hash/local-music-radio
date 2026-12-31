@@ -33,9 +33,27 @@ import {
 
 import { auth, db, storage } from "../../lib/firebase";
 
+import ListenerPhotoGallery from "../../components/ListenerPhotoGallery";
+
 type ListenerProfile = {
   displayName: string;
   photoPath: string;
+};
+
+type PrivacySettings = {
+  shareLikedSongs: boolean;
+  showOnline: boolean;
+  allowMessages: boolean;
+  shareListeningActivity: boolean;
+  sharePhotoGallery: boolean;
+};
+
+const DEFAULT_PRIVACY: PrivacySettings = {
+  shareLikedSongs: false,
+  showOnline: false,
+  allowMessages: false,
+  shareListeningActivity: false,
+  sharePhotoGallery: false,
 };
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
@@ -46,7 +64,10 @@ const ALLOWED_TYPES: Record<string, string> = {
   "image/webp": "webp",
 };
 
-function photoBelongsToUser(path: string, uid: string) {
+function photoBelongsToUser(
+  path: string,
+  uid: string
+) {
   return [
     `listener-photos/${uid}/profile.jpg`,
     `listener-photos/${uid}/profile.png`,
@@ -54,13 +75,16 @@ function photoBelongsToUser(path: string, uid: string) {
   ].includes(path);
 }
 
-export default function ProfilePage() {
+function validName(name: string) {
+  return name.length >= 2 && name.length <= 50;
+}
+
+export default function ProfileContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<string | null>(null);
   const userRef = useRef<User | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
-
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
 
@@ -72,7 +96,6 @@ export default function ProfilePage() {
 
   const [displayName, setDisplayName] = useState("");
   const [photoPath, setPhotoPath] = useState("");
-
   const [photoURL, setPhotoURL] = useState("");
   const [previewURL, setPreviewURL] = useState("");
 
@@ -81,7 +104,37 @@ export default function ProfilePage() {
 
   const [message, setMessage] = useState("");
 
-  const busy = saving || uploading || removing;
+  const [privacy, setPrivacy] =
+    useState<PrivacySettings>({
+      ...DEFAULT_PRIVACY,
+    });
+
+  const [savedPrivacy, setSavedPrivacy] =
+    useState<PrivacySettings>({
+      ...DEFAULT_PRIVACY,
+    });
+
+  const [privacyLoading, setPrivacyLoading] =
+    useState(true);
+
+  const [privacySaving, setPrivacySaving] =
+    useState(false);
+
+  const [privacyLoadFailed, setPrivacyLoadFailed] =
+    useState(false);
+
+  const [privacyMessage, setPrivacyMessage] =
+    useState("");
+
+  const busy =
+    saving ||
+    uploading ||
+    removing ||
+    privacySaving;
+
+  const privacyChanged =
+    JSON.stringify(privacy) !==
+    JSON.stringify(savedPrivacy);
 
   function clearPreview() {
     if (previewRef.current) {
@@ -92,6 +145,8 @@ export default function ProfilePage() {
     setPreviewURL("");
     setSelectedFile(null);
   }
+
+  // LOAD ACCOUNT, PROFILE, AND PRIVACY SETTINGS
 
   useEffect(() => {
     let active = true;
@@ -105,10 +160,15 @@ export default function ProfilePage() {
         if (!active) return;
 
         userRef.current = currentUser;
-
         setUser(currentUser);
         setChecking(false);
+
         setMessage("");
+        setPrivacyMessage("");
+        setPrivacyLoadFailed(false);
+
+        setPrivacy({ ...DEFAULT_PRIVACY });
+        setSavedPrivacy({ ...DEFAULT_PRIVACY });
 
         if (!currentUser) {
           setDisplayName("");
@@ -116,29 +176,31 @@ export default function ProfilePage() {
           setPhotoURL("");
           setProfileExists(false);
           setLoading(false);
+          setPrivacyLoading(false);
           return;
         }
 
         setLoading(true);
+        setPrivacyLoading(true);
+
+        // LOAD PROFILE INFORMATION
 
         try {
-          const profileRef = doc(
-            db,
-            "listenerProfiles",
-            currentUser.uid
+          const snapshot = await getDoc(
+            doc(
+              db,
+              "listenerProfiles",
+              currentUser.uid
+            )
           );
 
-          const snapshot = await getDoc(profileRef);
-
-          if (
-            !active ||
-            requestId !== requestNumber
-          ) {
+          if (!active || requestId !== requestNumber) {
             return;
           }
 
           if (snapshot.exists()) {
-            const data = snapshot.data() as ListenerProfile;
+            const data =
+              snapshot.data() as ListenerProfile;
 
             setDisplayName(
               data.displayName ||
@@ -175,7 +237,7 @@ export default function ProfilePage() {
                 }
               } catch (error) {
                 console.error(
-                  "Profile picture loading failed:",
+                  "Profile photo loading failed:",
                   error
                 );
 
@@ -193,7 +255,6 @@ export default function ProfilePage() {
             setDisplayName(
               currentUser.displayName || ""
             );
-
             setPhotoPath("");
             setPhotoURL("");
             setProfileExists(false);
@@ -204,7 +265,10 @@ export default function ProfilePage() {
             error
           );
 
-          if (active) {
+          if (
+            active &&
+            requestId === requestNumber
+          ) {
             setMessage(
               "Unable to load your profile."
             );
@@ -215,6 +279,68 @@ export default function ProfilePage() {
             requestId === requestNumber
           ) {
             setLoading(false);
+          }
+        }
+
+        // LOAD PRIVACY SETTINGS
+
+        try {
+          const snapshot = await getDoc(
+            doc(
+              db,
+              "listenerPrivacy",
+              currentUser.uid
+            )
+          );
+
+          if (!active || requestId !== requestNumber) {
+            return;
+          }
+
+          const data = snapshot.exists()
+            ? snapshot.data()
+            : {};
+
+          const settings: PrivacySettings = {
+            shareLikedSongs:
+              data.shareLikedSongs === true,
+
+            showOnline:
+              data.showOnline === true,
+
+            allowMessages:
+              data.allowMessages === true,
+
+            shareListeningActivity:
+              data.shareListeningActivity === true,
+
+            sharePhotoGallery:
+              data.sharePhotoGallery === true,
+          };
+
+          setPrivacy(settings);
+          setSavedPrivacy({ ...settings });
+        } catch (error) {
+          console.error(
+            "Privacy loading failed:",
+            error
+          );
+
+          if (
+            active &&
+            requestId === requestNumber
+          ) {
+            setPrivacyLoadFailed(true);
+            setPrivacyMessage(
+              "Unable to load privacy settings. Refresh before making changes."
+            );
+          }
+        } finally {
+          if (
+            active &&
+            requestId === requestNumber
+          ) {
+            setPrivacyLoading(false);
           }
         }
       }
@@ -230,6 +356,8 @@ export default function ProfilePage() {
       }
     };
   }, []);
+
+  // SAVE PROFILE INFORMATION
 
   async function saveProfileData(
     currentUser: User,
@@ -262,6 +390,8 @@ export default function ProfilePage() {
     setProfileExists(true);
   }
 
+  // SAVE DISPLAY NAME
+
   async function handleSave(
     event: FormEvent<HTMLFormElement>
   ) {
@@ -273,7 +403,7 @@ export default function ProfilePage() {
 
     const name = displayName.trim();
 
-    if (name.length < 2 || name.length > 50) {
+    if (!validName(name)) {
       setMessage(
         "Display name must be between 2 and 50 characters."
       );
@@ -302,12 +432,14 @@ export default function ProfilePage() {
       );
 
       setMessage(
-        "Unable to save your profile. Check Firebase permissions."
+        "Unable to save your profile."
       );
     } finally {
       setSaving(false);
     }
   }
+
+  // SELECT PROFILE PICTURE
 
   function handleFileChange(
     event: ChangeEvent<HTMLInputElement>
@@ -318,13 +450,10 @@ export default function ProfilePage() {
 
     setMessage("");
 
-    const extension = ALLOWED_TYPES[file.type];
-
-    if (!extension) {
+    if (!ALLOWED_TYPES[file.type]) {
       setMessage(
         "Please select a JPG, PNG, or WebP image."
       );
-
       event.target.value = "";
       return;
     }
@@ -336,7 +465,6 @@ export default function ProfilePage() {
       setMessage(
         "Your picture must be smaller than 5 MB."
       );
-
       event.target.value = "";
       return;
     }
@@ -346,12 +474,13 @@ export default function ProfilePage() {
     const preview = URL.createObjectURL(file);
 
     previewRef.current = preview;
-
     setSelectedFile(file);
     setPreviewURL(preview);
 
     event.target.value = "";
   }
+
+  // UPLOAD PROFILE PICTURE WITHOUT REQUIRING A NAME
 
   async function handleUpload() {
     const currentUser = userRef.current;
@@ -360,16 +489,8 @@ export default function ProfilePage() {
       return;
     }
 
-    const name = displayName.trim();
-
-    if (name.length < 2 || name.length > 50) {
-      setMessage(
-        "Enter a display name between 2 and 50 characters first."
-      );
-      return;
-    }
-
-    const extension = ALLOWED_TYPES[selectedFile.type];
+    const extension =
+      ALLOWED_TYPES[selectedFile.type];
 
     if (
       !extension ||
@@ -381,6 +502,17 @@ export default function ProfilePage() {
       );
       return;
     }
+
+    const enteredName = displayName.trim();
+
+    const existingName =
+      currentUser.displayName?.trim() || "";
+
+    const name = validName(enteredName)
+      ? enteredName
+      : validName(existingName)
+        ? existingName
+        : "Music Listener";
 
     setUploading(true);
     setMessage("");
@@ -411,6 +543,7 @@ export default function ProfilePage() {
 
       setPhotoPath(newPath);
       setPhotoURL(url);
+      setDisplayName(name);
 
       clearPreview();
 
@@ -418,8 +551,6 @@ export default function ProfilePage() {
         "Profile picture uploaded successfully!"
       );
 
-      // Remove the old file only after the
-      // new photo is saved to Firestore.
       if (
         oldPath &&
         oldPath !== newPath &&
@@ -429,7 +560,9 @@ export default function ProfilePage() {
         )
       ) {
         try {
-          await deleteObject(ref(storage, oldPath));
+          await deleteObject(
+            ref(storage, oldPath)
+          );
         } catch (error) {
           console.warn(
             "Old profile photo cleanup failed:",
@@ -444,12 +577,14 @@ export default function ProfilePage() {
       );
 
       setMessage(
-        "Unable to upload your picture. Check Storage permissions and try again."
+        "Unable to upload your picture. Please try again."
       );
     } finally {
       setUploading(false);
     }
   }
+
+  // REMOVE PROFILE PICTURE
 
   async function handleRemovePhoto() {
     const currentUser = userRef.current;
@@ -459,7 +594,9 @@ export default function ProfilePage() {
     if (!photoPath) {
       clearPreview();
       setPhotoURL("");
-      setMessage("No profile picture to remove.");
+      setMessage(
+        "No profile picture to remove."
+      );
       return;
     }
 
@@ -469,13 +606,12 @@ export default function ProfilePage() {
     const oldPath = photoPath;
 
     try {
-      const name =
-        displayName.trim().length >= 2
-          ? displayName.trim()
-          : currentUser.displayName ||
-            "Music Listener";
+      const enteredName = displayName.trim();
 
-      // Remove the photo reference first.
+      const name = validName(enteredName)
+        ? enteredName
+        : "Music Listener";
+
       await saveProfileData(
         currentUser,
         name,
@@ -484,6 +620,7 @@ export default function ProfilePage() {
 
       setPhotoPath("");
       setPhotoURL("");
+      setDisplayName(name);
 
       clearPreview();
 
@@ -506,7 +643,6 @@ export default function ProfilePage() {
           setMessage(
             "Picture removed from your profile, but Storage cleanup needs attention."
           );
-
           return;
         }
       }
@@ -528,6 +664,141 @@ export default function ProfilePage() {
     }
   }
 
+  // CHANGE PRIVACY SWITCH
+
+  function updatePrivacy(
+    key: keyof PrivacySettings
+  ) {
+    if (
+      privacyLoading ||
+      privacySaving ||
+      privacyLoadFailed
+    ) {
+      return;
+    }
+
+    setPrivacy((previous) => ({
+      ...previous,
+      [key]: !previous[key],
+    }));
+
+    setPrivacyMessage("");
+  }
+
+  // SAVE PRIVACY SETTINGS
+
+  async function handleSavePrivacy() {
+    const currentUser = userRef.current;
+
+    if (
+      !currentUser ||
+      privacyLoading ||
+      privacyLoadFailed ||
+      busy
+    ) {
+      return;
+    }
+
+    setPrivacySaving(true);
+    setPrivacyMessage("");
+
+    const privacyRef = doc(
+      db,
+      "listenerPrivacy",
+      currentUser.uid
+    );
+
+    try {
+      const snapshot = await getDoc(privacyRef);
+
+      if (snapshot.exists()) {
+        await updateDoc(privacyRef, {
+          ...privacy,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(privacyRef, {
+          ...privacy,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setSavedPrivacy({ ...privacy });
+
+      setPrivacyMessage(
+        "Privacy settings saved successfully!"
+      );
+    } catch (error) {
+      console.error(
+        "Privacy settings save failed:",
+        error
+      );
+
+      setPrivacyMessage(
+        "Unable to save privacy settings. Please try again."
+      );
+    } finally {
+      setPrivacySaving(false);
+    }
+  }
+
+  // PRIVACY SWITCH COMPONENT
+
+  function PrivacySwitch({
+    label,
+    description,
+    setting,
+  }: {
+    label: string;
+    description: string;
+    setting: keyof PrivacySettings;
+  }) {
+    const enabled = privacy[setting];
+
+    return (
+      <div className="flex items-center justify-between gap-4 border-b border-gray-800 py-5 last:border-b-0">
+
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-white">
+            {label}
+          </p>
+
+          <p className="mt-2 text-sm leading-6 text-gray-400">
+            {description}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-label={label}
+          aria-checked={enabled}
+          disabled={
+            privacyLoading ||
+            privacySaving ||
+            privacyLoadFailed
+          }
+          onClick={() => updatePrivacy(setting)}
+          className={`relative h-8 w-16 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+            enabled
+              ? "bg-green-600"
+              : "bg-gray-600"
+          }`}
+        >
+          <span
+            className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow-md transition-all ${
+              enabled ? "left-9" : "left-1"
+            }`}
+          />
+        </button>
+
+      </div>
+    );
+  }
+
+  // CHECKING ACCOUNT
+
   if (checking) {
     return (
       <main className="min-h-screen bg-black p-8 text-white">
@@ -536,13 +807,16 @@ export default function ProfilePage() {
     );
   }
 
+  // SIGNED OUT
+
   if (!user) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-black p-6 text-white">
+
         <div className="w-full max-w-md rounded-2xl bg-gray-900 p-8 text-center">
 
           <h1 className="text-3xl font-bold text-red-500">
-            LISTENER PROFILE
+            PROFILE
           </h1>
 
           <p className="mt-4 text-gray-400">
@@ -556,17 +830,8 @@ export default function ProfilePage() {
             SIGN IN
           </Link>
 
-          <p className="mt-6 text-sm text-gray-400">
-            New listener?{" "}
-            <Link
-              href="/register"
-              className="text-red-500 hover:underline"
-            >
-              Create Account
-            </Link>
-          </p>
-
         </div>
+
       </main>
     );
   }
@@ -588,7 +853,7 @@ export default function ProfilePage() {
         <header className="mt-8 text-center">
 
           <h1 className="text-3xl font-bold text-red-500">
-            MY LISTENER PROFILE
+            MY PROFILE
           </h1>
 
           <p className="mt-3 text-gray-400">
@@ -621,7 +886,7 @@ export default function ProfilePage() {
 
           </div>
 
-          {/* PHOTO CONTROLS */}
+          {/* PROFILE PHOTO CONTROLS */}
 
           <div className="mb-8 space-y-4 text-center">
 
@@ -694,7 +959,7 @@ export default function ProfilePage() {
             </p>
 
             <p className="text-xs text-gray-500">
-              Profile pictures are publicly visible.
+              You can upload a picture before setting a display name.
             </p>
 
           </div>
@@ -761,7 +1026,7 @@ export default function ProfilePage() {
             </form>
           )}
 
-          {/* STATUS MESSAGE */}
+          {/* PROFILE STATUS */}
 
           {message && (
             <p
@@ -778,7 +1043,105 @@ export default function ProfilePage() {
             </p>
           )}
 
-          {/* FUTURE LISTENER FEATURES */}
+          {/* PHOTO GALLERY */}
+
+          <ListenerPhotoGallery />
+
+          {/* PRIVACY SETTINGS */}
+
+          <div className="mt-10 border-t border-gray-800 pt-8">
+
+            <h2 className="text-2xl font-bold text-red-500">
+              🔐 PRIVACY SETTINGS
+            </h2>
+
+            <p className="mt-3 text-sm leading-6 text-gray-400">
+              Choose what other LOCAL MUSIC RADIO
+              members can see and how they can
+              interact with you.
+            </p>
+
+            <div className="mt-6 rounded-xl border border-gray-800 bg-gray-900 p-5">
+
+              {privacyLoading ? (
+                <p className="py-6 text-center text-gray-400">
+                  Loading privacy settings...
+                </p>
+              ) : (
+                <>
+                  <PrivacySwitch
+                    label="❤️ Share My Liked Songs"
+                    description="Allow other members to see your shared favorite songs."
+                    setting="shareLikedSongs"
+                  />
+
+                  <PrivacySwitch
+                    label="🟢 Show Me in Current Listeners"
+                    description="Show your profile in the online member directory."
+                    setting="showOnline"
+                  />
+
+                  <PrivacySwitch
+                    label="💬 Allow Private Messages"
+                    description="Allow other members to start private conversations."
+                    setting="allowMessages"
+                  />
+
+                  <PrivacySwitch
+                    label="🎵 Share My Listening Activity"
+                    description="Allow sharing your listening activity when supported."
+                    setting="shareListeningActivity"
+                  />
+
+                  <PrivacySwitch
+                    label="📸 Share My Photo Gallery"
+                    description="Allow other members to view your gallery when sharing is available."
+                    setting="sharePhotoGallery"
+                  />
+                </>
+              )}
+
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSavePrivacy()}
+              disabled={
+                busy ||
+                privacyLoading ||
+                privacyLoadFailed ||
+                !privacyChanged
+              }
+              className="mt-6 w-full rounded-xl bg-red-600 px-6 py-4 font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {privacySaving
+                ? "SAVING PRIVACY SETTINGS..."
+                : "SAVE PRIVACY SETTINGS"}
+            </button>
+
+            {privacyChanged && !privacySaving && (
+              <p className="mt-3 text-center text-sm text-yellow-400">
+                You have unsaved privacy changes.
+              </p>
+            )}
+
+            {privacyMessage && (
+              <p
+                role="status"
+                className="mt-4 text-center text-sm text-gray-300"
+              >
+                {privacyMessage}
+              </p>
+            )}
+
+            <p className="mt-5 text-center text-xs leading-5 text-gray-500">
+              All sharing is OFF by default.
+              Your choices are saved privately.
+            </p>
+
+          </div>
+
+          {/* MY MUSIC */}
 
           <div className="mt-8 border-t border-gray-800 pt-6">
 
@@ -789,6 +1152,13 @@ export default function ProfilePage() {
             <p className="mt-3 text-gray-400">
               Your favorite songs and playlists will appear here.
             </p>
+
+            <Link
+              href="/my-music"
+              className="mt-5 inline-block rounded-lg bg-red-600 px-5 py-3 font-bold hover:bg-red-700"
+            >
+              OPEN MY MUSIC
+            </Link>
 
           </div>
 
